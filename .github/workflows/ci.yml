@@ -50,6 +50,12 @@ jobs:
       - name: Check deployment scripts
         run: bash -n deploy.sh && sh -n deploy/*.sh
 
+      - name: Check Python scripts and example bots
+        run: python3 -m py_compile scripts/dev.py scripts/bot_swarm.py scripts/bot_swarm/*.py example_bots/*.py
+
+      - name: Run unit benchmarks
+        run: go test -bench='Benchmark(TickFrame|InitMarshal|PushFanout|ComputePeriodEntries|ScoreboardCachedPageWarm|BotMove)$' -benchtime=1x -run=^$ ./cmd/algo-tron
+
       - name: Test algo-tron, including E2E
         run: go test ./cmd/algo-tron -count=1 -v
 

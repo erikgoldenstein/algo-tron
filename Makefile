@@ -47,7 +47,8 @@ test:
 	go test ./...
 
 check: test
-	$(PYTHON) -m py_compile scripts/bot_swarm.py scripts/bot_swarm/*.py
+	go test -bench='Benchmark(TickFrame|InitMarshal|PushFanout|ComputePeriodEntries|ScoreboardCachedPageWarm|BotMove)$$' -benchtime=1x -run=^$$ ./cmd/algo-tron
+	$(PYTHON) -m py_compile scripts/dev.py scripts/bot_swarm.py scripts/bot_swarm/*.py example_bots/*.py
 	bash -n deploy.sh
 	sh -n deploy/*.sh
 

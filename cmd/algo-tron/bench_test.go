@@ -83,7 +83,12 @@ func BenchmarkInitMarshal(b *testing.B) {
 					st.trail[j] = Vec2{X: j, Y: j}
 				}
 			}
-			g := &Game{id: "bench", width: 64, height: 64, seats: seats}
+			s := &Server{players: make(map[string]*Player, n)}
+			for _, st := range seats {
+				s.players[playerKey(st.player.Username, st.player.Version)] = st.player
+			}
+			g := &Game{id: "bench", server: s, width: 64, height: 64, seats: seats}
+			s.games = []*Game{g}
 			m := buildGameMsgLocked(g)
 			m.Type = "game"
 			b.ReportAllocs()
