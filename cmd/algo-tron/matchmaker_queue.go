@@ -59,9 +59,16 @@ func (s *Server) connectedCountLobbyLocked(name string) int {
 }
 
 func (s *Server) activeGamesLobbyLocked(name string) int {
+	if name == "" {
+		name = defaultLobbyName
+	}
 	count := 0
 	for _, g := range s.games {
-		if g.lobby == name {
+		gameLobby := g.lobby
+		if gameLobby == "" {
+			gameLobby = defaultLobbyName
+		}
+		if gameLobby == name {
 			count++
 		}
 	}

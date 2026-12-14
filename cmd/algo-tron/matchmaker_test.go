@@ -149,3 +149,27 @@ func TestMatchmakeUpdatesArrivalRate(t *testing.T) {
 		t.Errorf("rate = %v, want %v", s.mmRate, 10*arrivalRateAlpha)
 	}
 }
+
+func TestMatchmakePerLobbyBudgetNoStarvation(t *testing.T) {
+	s := testServer(t)
+	s.lobbies["workshop"] = &Lobby{Name: "workshop", MaxPlayersPerBoard: 8}
+	// An active board in default must not starve a queued board in workshop.
+	running := &Game{server: s, id: "running", lobby: defaultLobbyName, deathTick: map[*Seat]int{}}
+	s.games = []*Game{running}
+	for i := 0; i < 4; i++ {
+		seated := queuePlayer(t, s, fmt.Sprintf("def%d", i), 250, 0)
+		st := &Seat{player: seated, game: running, alive: true}
+		seated.seat.Store(st)
+		running.seats = append(running.seats, st)
+	}
+	for i := 0; i < 4; i++ {
+		p := queuePlayer(t, s, fmt.Sprintf("ws%d", i), 250, time.Minute)
+		p.Lobby = "workshop"
+	}
+
+	s.matchmakeLocked(time.Now())
+
+	if len(s.games) != 2 || s.games[1].lobby != "workshop" {
+		t.Fatalf("games = %d (lobbies), expected workshop board to start without starvation", len(s.games))
+	}
+}

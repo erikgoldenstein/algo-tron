@@ -16,20 +16,25 @@ var fillerBotNames = []string{"alice", "bob"}
 const botRandomTacticChance = 0.30
 
 func (s *Server) ensureFillerBotsLocked() {
-	realOnline := 0
+	defaultOnline := 0
+	otherLobbyOnline := 0
 	for _, p := range s.players {
 		if !p.InternalBot && p.conn != nil {
-			realOnline++
+			if s.lobbyNameLocked(p) == defaultLobbyName {
+				defaultOnline++
+			} else {
+				otherLobbyOnline++
+			}
 		}
 	}
 	if len(s.filler) == 0 {
 		for _, name := range fillerBotNames {
-			s.filler = append(s.filler, &Player{UUID: randUUID(), Username: name, Elo: 1000, TsMu: tsMu0, TsSigma: tsSigma0, LastSeen: time.Now(), InternalBot: true})
+			s.filler = append(s.filler, &Player{UUID: randUUID(), Username: name, Lobby: defaultLobbyName, Elo: 1000, TsMu: tsMu0, TsSigma: tsSigma0, LastSeen: time.Now(), InternalBot: true})
 		}
 	}
 	needed := 0
-	if realOnline < minBoardSize {
-		needed = min(minBoardSize-realOnline, fillerBotCount)
+	if defaultOnline < minBoardSize && (defaultOnline > 0 || otherLobbyOnline == 0) {
+		needed = min(minBoardSize-defaultOnline, fillerBotCount)
 	}
 	for i, p := range s.filler {
 		if i < needed {

@@ -66,10 +66,6 @@ func (s *Server) matchmakeLocked(now time.Time) {
 	if len(queues) == 0 {
 		return
 	}
-	budget := max(1, s.connectedCountLocked()/boardBudgetDivisor) - len(s.games)
-	if budget < 1 {
-		return
-	}
 	names := make([]string, 0, len(queues))
 	for name := range queues {
 		names = append(names, name)
@@ -77,46 +73,38 @@ func (s *Server) matchmakeLocked(now time.Time) {
 	sort.Slice(names, func(i, j int) bool {
 		return queues[names[i]][0].queuedSince.Before(queues[names[j]][0].queuedSince)
 	})
-	for budget > 0 {
-		started := false
-		for _, lobby := range names {
-			queue := queues[lobby]
-			if len(queue) == 0 {
+	for _, lobby := range names {
+		queue := queues[lobby]
+		if len(queue) == 0 {
+			continue
+		}
+		active := s.activeGamesLobbyLocked(lobby)
+		if l := s.lobbyLocked(lobby); l != nil && l.MaxPlayersPerBoard == -1 && active > 0 {
+			// An unlimited lobby is explicitly a single-board pool. Its
+			// queued players wait for that board to finish rather than
+			// starting a second board while the first is still running.
+			continue
+		}
+		pop := s.connectedCountLobbyLocked(lobby)
+		budget := max(1, pop/boardBudgetDivisor) - active
+		if budget < 1 {
+			continue
+		}
+		limit := s.effectiveLobbyMaxLocked(lobby)
+		count := min(len(queue), budget*limit)
+		if len(queue) < minBoardSize {
+			if pop >= minBoardSize || len(queue) != pop {
 				continue
 			}
-			if l := s.lobbyLocked(lobby); l != nil && l.MaxPlayersPerBoard == -1 && s.activeGamesLobbyLocked(lobby) > 0 {
-				// An unlimited lobby is explicitly a single-board pool. Its
-				// queued players wait for that board to finish rather than
-				// starting a second board while the first is still running.
+		} else if now.Sub(queue[0].queuedSince) < matchWaitCap {
+			waitSum := queueWaitSum(queue[:count], now)
+			extra := min(int(s.mmRate*matchForecast.Seconds()), pop-len(queue), budget*limit-count)
+			laterWaitSum := waitSum + float64(count)*matchForecast.Seconds() + float64(extra)*matchForecast.Seconds()/2
+			if matchScoreForLimit(laterWaitSum, count+extra, limit) < matchScoreForLimit(waitSum, count, limit) {
 				continue
 			}
-			pop := s.connectedCountLobbyLocked(lobby)
-			limit := s.effectiveLobbyMaxLocked(lobby)
-			count := min(len(queue), budget*limit)
-			if len(queue) < minBoardSize {
-				if pop >= minBoardSize || len(queue) != pop {
-					continue
-				}
-			} else if now.Sub(queue[0].queuedSince) < matchWaitCap {
-				waitSum := queueWaitSum(queue[:count], now)
-				extra := min(int(s.mmRate*matchForecast.Seconds()), pop-len(queue), budget*limit-count)
-				laterWaitSum := waitSum + float64(count)*matchForecast.Seconds() + float64(extra)*matchForecast.Seconds()/2
-				if matchScoreForLimit(laterWaitSum, count+extra, limit) < matchScoreForLimit(waitSum, count, limit) {
-					continue
-				}
-			}
-			s.startBoardsForLobbyLocked(lobby, queue[:count])
-			budget -= (count + limit - 1) / limit
-			// A lobby gets at most one scheduling decision per matchmaker
-			// tick. Its remaining queue is reconsidered next tick, which
-			// also keeps the round-robin behavior fair between lobbies.
-			queues[lobby] = nil
-			started = true
-			break
 		}
-		if !started {
-			return
-		}
+		s.startBoardsForLobbyLocked(lobby, queue[:count])
 	}
 }
 

@@ -286,7 +286,7 @@ func TestScoreboardCacheSoftTTLRefreshesInBackground(t *testing.T) {
 	s.boards.mu.Unlock()
 
 	// The request must serve the stale (1-entry) snapshot immediately.
-	stale, _ := s.boardSnapshot("daily")
+	stale, _ := s.boardSnapshot("daily", "")
 	if len(stale) != 1 {
 		t.Fatalf("soft-TTL serve = %d entries, want the stale 1 (must not block to recompute)", len(stale))
 	}
@@ -578,9 +578,33 @@ func TestComputeBoardEntriesAllExcludesIneligible(t *testing.T) {
 		"bot1":   {Username: "bot1", InternalBot: true},
 		"nopass": {Username: "nopass"},
 	}
-	entries := s.computeBoardEntries("all")
+	entries := s.computeBoardEntries("all", "")
 	if len(entries) != 1 || entries[0].Username != "elig" {
 		t.Fatalf("all-board entries = %+v, want only elig", entries)
+	}
+}
+
+func TestScoreboardPeriodLobbyIsolation(t *testing.T) {
+	s := testServer(t)
+	now := time.Now().UnixMilli()
+	// Player played 2 wins in workshop, then 1 loss in default later.
+	// Workshop's daily board must still show those 2 workshop wins, not lose
+	// them because the most recent game happened in default.
+	if _, err := s.db.Exec(`INSERT INTO game_participants
+		(game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms) VALUES
+		('g1', 1, 'workshop', 'u-1', 'multi', '', 1, '', 1020, 260, 70, ?),
+		('g2', 1, 'workshop', 'u-1', 'multi', '', 1, '', 1040, 270, 65, ?),
+		('g3', 1, 'default',  'u-1', 'multi', '', 0, 'collision', 1030, 265, 64, ?)`,
+		now-3000, now-2000, now-1000); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	wsEntries, _, _ := s.scoreboardCachedPage(scoreboardQuery{Period: "daily", Sort: "ts", Lobby: "workshop", Limit: 10})
+	if len(wsEntries) != 1 || wsEntries[0].Wins != 2 || wsEntries[0].Losses != 0 {
+		t.Fatalf("workshop daily entries = %+v, want 1 entry with 2 wins / 0 losses", wsEntries)
+	}
+	defEntries, _, _ := s.scoreboardCachedPage(scoreboardQuery{Period: "daily", Sort: "ts", Lobby: "default", Limit: 10})
+	if len(defEntries) != 1 || defEntries[0].Wins != 0 || defEntries[0].Losses != 1 {
+		t.Fatalf("default daily entries = %+v, want 1 entry with 0 wins / 1 loss", defEntries)
 	}
 }
 

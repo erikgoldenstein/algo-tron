@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"strings"
 	"sync"
 	"time"
@@ -36,42 +37,51 @@ func (s *Server) invalidateScoreCachesLocked() {
 	s.historyMu.Unlock()
 }
 
+func boardCacheKey(period, lobby string) string {
+	if lobby == "" {
+		return period
+	}
+	return period + "\x00" + lobby
+}
+
 // boardSnapshot returns a period's full cached entries and the time they were
 // computed. Below the soft TTL it serves the cache untouched; between soft and
 // hard it serves the (slightly stale) cache and kicks off one background
 // refresh; at/after the hard TTL (or with no cache yet) it recomputes
 // synchronously so the caller never sees data older than hard.
-func (s *Server) boardSnapshot(period string) ([]ScoreboardEntry, time.Time) {
+func (s *Server) boardSnapshot(period, lobby string) ([]ScoreboardEntry, time.Time) {
 	ttl := boardTTLs[period]
+	key := boardCacheKey(period, lobby)
 	now := time.Now()
 	s.boards.mu.Lock()
-	if c := s.boards.m[period]; c != nil && now.Sub(c.computedAt) < ttl.hard {
+	if c := s.boards.m[key]; c != nil && now.Sub(c.computedAt) < ttl.hard {
 		if now.Sub(c.computedAt) >= ttl.soft && !c.refreshing {
 			c.refreshing = true
-			go s.storeBoard(period)
+			go s.storeBoard(period, lobby)
 		}
 		entries, at := c.entries, c.computedAt
 		s.boards.mu.Unlock()
 		return entries, at
 	}
 	s.boards.mu.Unlock()
-	return s.storeBoard(period)
+	return s.storeBoard(period, lobby)
 }
 
 // storeBoard recomputes a period board and replaces its cache entry. The heavy
 // compute runs without boards.mu held (it takes Server.mu internally), so
 // viewers reading the cache aren't blocked behind it. singleflight deduplicates
-// concurrent cold or hard-TTL-expired recomputes for the same period.
-func (s *Server) storeBoard(period string) ([]ScoreboardEntry, time.Time) {
-	v, _, _ := s.boards.sf.Do(period, func() (any, error) {
-		entries := s.computeBoardEntries(period)
+// concurrent cold or hard-TTL-expired recomputes for the same (period, lobby).
+func (s *Server) storeBoard(period, lobby string) ([]ScoreboardEntry, time.Time) {
+	key := boardCacheKey(period, lobby)
+	v, _, _ := s.boards.sf.Do(key, func() (any, error) {
+		entries := s.computeBoardEntries(period, lobby)
 		at := time.Now()
 		cb := &cachedBoard{entries: entries, computedAt: at}
 		s.boards.mu.Lock()
 		if s.boards.m == nil {
 			s.boards.m = map[string]*cachedBoard{}
 		}
-		s.boards.m[period] = cb
+		s.boards.m[key] = cb
 		s.boards.mu.Unlock()
 		return cb, nil
 	})
@@ -82,25 +92,31 @@ func (s *Server) storeBoard(period string) ([]ScoreboardEntry, time.Time) {
 // computeBoardEntries builds the full unsorted board for a period. Retired
 // careers are flagged with OldOwner = -1 here; scoreboardCachedPage turns those
 // into 1-based per-username/version indices after sorting.
-func (s *Server) computeBoardEntries(period string) []ScoreboardEntry {
+func (s *Server) computeBoardEntries(period, lobby string) []ScoreboardEntry {
 	if period == "all" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		players := make([]*Player, 0, len(s.players))
 		for _, p := range s.players {
-			if liveLeaderboardEligible(p) {
+			if liveLeaderboardEligible(p) && (lobby == "" || s.lobbyNameLocked(p) == lobby) {
 				players = append(players, p)
 			}
 		}
 		return s.boardEntriesFromPlayers(players)
 	}
-	return s.computePeriodEntries(period)
+	return s.computePeriodEntriesForLobby(period, lobby)
 }
 
-// computePeriodEntries runs the game_participants aggregate for a windowed
-// period and overlays live ratings for current owners. The SQL runs off-lock;
-// Server.mu is taken only for the brief s.players overlay pass.
 func (s *Server) computePeriodEntries(period string) []ScoreboardEntry {
+	return s.computePeriodEntriesForLobby(period, "")
+}
+
+// computePeriodEntriesForLobby runs the game_participants aggregate for a
+// windowed period (optionally scoped to one lobby so multi-lobby players keep
+// their per-lobby win/loss tallies) and overlays live ratings for current
+// owners. The SQL runs off-lock; Server.mu is taken only for the brief
+// s.players overlay pass.
+func (s *Server) computePeriodEntriesForLobby(period, lobby string) []ScoreboardEntry {
 	cutoff := time.Now().Add(-24 * time.Hour).UnixMilli()
 	switch period {
 	case "monthly":
@@ -108,17 +124,35 @@ func (s *Server) computePeriodEntries(period string) []ScoreboardEntry {
 	case "halfyear":
 		cutoff = time.Now().AddDate(0, -6, 0).UnixMilli()
 	}
-	rows, err := s.db.Query(`WITH ranked AS (
-		SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma,
-			ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY ended_unix_ms DESC, rowid DESC) AS rn
-		FROM game_participants
-		WHERE ended_unix_ms >= ?
-	), latest AS (
-		SELECT uuid, username, version, lobby, elo, ts_mu, ts_sigma FROM ranked WHERE rn = 1
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if lobby == "" {
+		rows, err = s.db.Query(`WITH ranked AS (
+			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma,
+				ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY ended_unix_ms DESC, rowid DESC) AS rn
+			FROM game_participants
+			WHERE ended_unix_ms >= ?
+		), latest AS (
+			SELECT uuid, username, version, lobby, elo, ts_mu, ts_sigma FROM ranked WHERE rn = 1
 		)
 		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma
 		FROM ranked JOIN latest ON ranked.uuid = latest.uuid
 		GROUP BY latest.uuid, latest.username, latest.version, latest.lobby, latest.elo, latest.ts_mu, latest.ts_sigma`, cutoff)
+	} else {
+		rows, err = s.db.Query(`WITH ranked AS (
+			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma,
+				ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY ended_unix_ms DESC, rowid DESC) AS rn
+			FROM game_participants
+			WHERE ended_unix_ms >= ? AND lobby = ?
+		), latest AS (
+			SELECT uuid, username, version, lobby, elo, ts_mu, ts_sigma FROM ranked WHERE rn = 1
+		)
+		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma
+		FROM ranked JOIN latest ON ranked.uuid = latest.uuid
+		GROUP BY latest.uuid, latest.username, latest.version, latest.lobby, latest.elo, latest.ts_mu, latest.ts_sigma`, cutoff, lobby)
+	}
 	if err != nil {
 		metricDBErrors.WithLabelValues("scoreboard_period").Inc()
 		return nil
@@ -165,13 +199,10 @@ func (s *Server) computePeriodEntries(period string) []ScoreboardEntry {
 // the snapshot's compute time (shown in the UI as the board's "as of").
 func (s *Server) scoreboardCachedPage(q scoreboardQuery) ([]ScoreboardEntry, bool, time.Time) {
 	q.Limit = clampPageLimit(q.Limit)
-	full, at := s.boardSnapshot(q.Period)
+	full, at := s.boardSnapshot(q.Period, q.Lobby)
 	search := strings.ToLower(strings.TrimSpace(q.Search))
 	entries := make([]ScoreboardEntry, 0, len(full))
 	for _, e := range full {
-		if q.Lobby != "" && e.Lobby != q.Lobby {
-			continue
-		}
 		if search != "" && !strings.Contains(strings.ToLower(e.Username), search) {
 			continue
 		}

@@ -126,6 +126,43 @@ func TestEnsureFillerBotsIdleWhenEnoughHumans(t *testing.T) {
 	}
 }
 
+func TestEnsureFillerBotsScopedToDefaultLobby(t *testing.T) {
+	// Players in a named lobby must not spawn idle bot-only games in default,
+	// nor suppress fillers when a single human is waiting in default.
+	s := testServer(t)
+	s.lobbies["workshop"] = &Lobby{Name: "workshop", MaxPlayersPerBoard: 8}
+	for i := 0; i < minBoardSize; i++ {
+		p, _ := testPlayer(fmt.Sprintf("ws%d", i))
+		_, c := mustPipe(t)
+		p.conn = c
+		p.Lobby = "workshop"
+		s.players[p.Username] = p
+	}
+	s.ensureFillerBotsLocked()
+	for _, p := range s.filler {
+		if !p.queuedSince.IsZero() {
+			t.Errorf("filler %q enqueued in default while only workshop has players", p.Username)
+		}
+	}
+
+	// Now one human joins default: fillers should activate despite 4 players in workshop.
+	def, _ := testPlayer("def1")
+	_, c := mustPipe(t)
+	def.conn = c
+	def.Lobby = defaultLobbyName
+	s.players[def.Username] = def
+	s.ensureFillerBotsLocked()
+	queued := 0
+	for _, p := range s.filler {
+		if !p.queuedSince.IsZero() {
+			queued++
+		}
+	}
+	if queued != fillerBotCount {
+		t.Fatalf("queued fillers = %d, want %d when 1 human is in default", queued, fillerBotCount)
+	}
+}
+
 // killRequestedBotsLocked
 
 func TestKillRequestedBotsRemovesOnlyFlaggedBots(t *testing.T) {
