@@ -43,6 +43,7 @@ func minifyStatic(src fs.FS) fs.FS {
 	m := minify.New()
 	m.AddFunc(".js", js.Minify)
 	m.AddFunc(".css", css.Minify)
+	modTime := time.Now().UTC().Truncate(time.Second)
 	out := fstest.MapFS{}
 	fs.WalkDir(src, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -59,10 +60,28 @@ func minifyStatic(src fs.FS) fs.FS {
 				slog.Warn("minify failed, serving original", "file", p, "err", err)
 			}
 		}
-		out[p] = &fstest.MapFile{Data: data}
+		out[p] = &fstest.MapFile{Data: data, ModTime: modTime}
 		return nil
 	})
 	return out
+}
+
+func staticFileHandler(staticFS fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(staticFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if rel == "" || strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		info, err := fs.Stat(staticFS, rel)
+		if err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=60, must-revalidate")
+		fileServer.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) viewerHandler(metricsAuth string) http.Handler {
@@ -90,7 +109,7 @@ func (s *Server) viewerHandler(metricsAuth string) http.Handler {
 	mux.HandleFunc("/api/admin/lobbies", s.adminLobbiesHTTP)
 	mux.HandleFunc("/api/admin/lobbies/", s.adminLobbiesHTTP)
 	mux.HandleFunc("/ws", s.viewWS)
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+	mux.Handle("/static/", http.StripPrefix("/static/", staticFileHandler(staticFS)))
 	if metricsAuth != "" {
 		mux.Handle("/metrics", basicAuth("metrics", metricsAuth, promhttp.Handler()))
 	}
@@ -135,6 +154,10 @@ func basicAuth(realm, credentials string, next http.Handler) http.Handler {
 }
 
 func (s *Server) viewPage(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/screen" {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")

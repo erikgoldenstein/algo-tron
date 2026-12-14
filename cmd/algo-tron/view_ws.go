@@ -44,6 +44,10 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.SetReadLimit(512)
+	_ = c.SetReadDeadline(time.Now().Add(viewPongWait))
+	c.SetPongHandler(func(string) error {
+		return c.SetReadDeadline(time.Now().Add(viewPongWait))
+	})
 
 	sink := &viewerSink{
 		ch: make(chan []byte, viewSinkBuf), done: make(chan struct{}),
@@ -91,6 +95,7 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		metricViewerMessagesReceived.Inc()
+		_ = c.SetReadDeadline(time.Now().Add(viewPongWait))
 		if !lim.allow(time.Now()) {
 			continue
 		}
@@ -233,10 +238,18 @@ func (s *Server) sendViewerSubscriptionLocked(c *websocket.Conn, sink *viewerSin
 // absorbs short hiccups, and sendToSinkLocked kicks viewers whose buffer
 // overflows. sink.ch is never closed (would race with concurrent sends).
 func (s *Server) viewWriter(c *websocket.Conn, sink *viewerSink) {
+	pingTicker := time.NewTicker(viewPingInterval)
+	defer pingTicker.Stop()
 	for {
 		select {
 		case <-sink.done:
 			return
+		case <-pingTicker.C:
+			if !writeViewPing(c) {
+				c.Close()
+				<-sink.done
+				return
+			}
 		case data := <-sink.ch:
 			if !writeViewMessage(c, data) {
 				c.Close()
@@ -269,4 +282,9 @@ func (s *Server) sendToSinkLocked(c *websocket.Conn, sink *viewerSink, data []by
 func writeViewMessage(c *websocket.Conn, data []byte) bool {
 	_ = c.SetWriteDeadline(time.Now().Add(viewWriteTimeout))
 	return c.WriteMessage(websocket.TextMessage, data) == nil
+}
+
+func writeViewPing(c *websocket.Conn) bool {
+	_ = c.SetWriteDeadline(time.Now().Add(viewWriteTimeout))
+	return c.WriteMessage(websocket.PingMessage, nil) == nil
 }

@@ -10,10 +10,14 @@ export function renderChart() {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.parentElement.clientWidth;
   const height = canvas.parentElement.clientHeight;
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
-  canvas.style.width = width + 'px';
-  canvas.style.height = height + 'px';
+  const pixelW = Math.round(width * dpr);
+  const pixelH = Math.round(height * dpr);
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 

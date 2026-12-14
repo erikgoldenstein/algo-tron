@@ -243,6 +243,9 @@ function refreshOpenScoreboardModal() {
   fetchScoreboardPage(scoreModalQuery(0));
 }
 
+let sidebarScorePendingKey = '';
+let sidebarScorePendingAt = 0;
+
 function loadMoreSidebarScores() {
   if (gameState.scoreboardScope === 'board') {
     if (gameState.boardScoreboardVisible >= gameState.boardScoreboard.length) return;
@@ -256,6 +259,11 @@ function loadMoreSidebarScores() {
   const page = gameState.scorePages[key];
   if (page && !page.hasMore) return;
   const entries = page?.entries || (lobby ? gameState.lobbyScoreboards[lobby] : gameState.scoreboard) || [];
+  const pendingKey = key + ':' + entries.length;
+  const now = Date.now();
+  if (sidebarScorePendingKey === pendingKey && now - sidebarScorePendingAt < 1500) return;
+  sidebarScorePendingKey = pendingKey;
+  sidebarScorePendingAt = now;
   requestScoreboard({ period: 'online', sort: 'ts', search: '', lobby, offset: entries.length, limit: 25 });
 }
 
@@ -289,7 +297,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) loadMoreSidebarScores();
   });
   scoreboardTableScroll?.addEventListener('wheel', (e) => {
-    if (e.deltaY > 0) loadMoreSidebarScores();
+    const el = e.currentTarget;
+    if (e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+      loadMoreSidebarScores();
+    }
   });
   document.querySelectorAll('[data-close]').forEach((el) => {
     el.addEventListener('click', () => toggleHelp(false));

@@ -37,10 +37,13 @@ export function render() {
     viewport.height,
     viewport.width,
   ));
-  canvas.width = size * dpr;
-  canvas.height = size * dpr;
-  canvas.style.width = size + 'px';
-  canvas.style.height = size + 'px';
+  const pixelSize = Math.round(size * dpr);
+  if (canvas.width !== pixelSize || canvas.height !== pixelSize) {
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    canvas.style.width = size + 'px';
+    canvas.style.height = size + 'px';
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const viewFactor = size / (Math.max(game.width, game.height) * roomSize);

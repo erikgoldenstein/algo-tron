@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -215,5 +216,32 @@ func TestViewWSScoreboardPeriodRequest(t *testing.T) {
 	}
 	if len(m.Entries) != 1 || m.Entries[0].Username != "alice" {
 		t.Fatalf("entries = %+v, want [alice] from the period board", m.Entries)
+	}
+}
+
+func TestViewerStaticAndNotFound(t *testing.T) {
+	s := testServer(t)
+	h := s.viewerHandler("")
+
+	for _, path := range []string{"/nonexistent", "/api/typo", "/static/", "/static/assets/"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, rr.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/static/style.css", nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /static/style.css = %d, want 200", rr.Code)
+	}
+	if rr.Header().Get("Cache-Control") == "" {
+		t.Error("expected Cache-Control header on /static/style.css")
+	}
+	if rr.Header().Get("Last-Modified") == "" {
+		t.Error("expected Last-Modified header on /static/style.css")
 	}
 }
