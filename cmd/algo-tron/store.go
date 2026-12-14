@@ -50,7 +50,7 @@ func openDB(path string) (*sql.DB, error) {
 	// the pool's identity semantics.
 	dsn := path
 	if path != ":memory:" {
-		dsn = path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+		dsn = path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -544,47 +544,52 @@ func purgeIdleAccounts(db *sql.DB, cutoffUnix int64) bool {
 }
 
 // purgeOldScoreHistory removes expired JSON score records from both current
-// and legacy archived career rows. Score history is a rolling metric cache,
-// but it is still user data and must obey the same retention boundary.
+// and legacy archived career rows. Each table is scanned and updated by rowid
+// independently so a reclaimed username present in both tables cannot
+// overwrite the other table's history.
 func purgeOldScoreHistory(db *sql.DB, cutoffUnixMs int64) bool {
 	type update struct {
-		username, version, history string
+		table   string
+		rowID   int64
+		history string
 	}
-	rows, err := db.Query(`SELECT username, version, score_history FROM players
-		UNION ALL SELECT username, version, score_history FROM players_archive`)
-	if err != nil {
-		metricDBErrors.WithLabelValues("purge").Inc()
-		return false
-	}
-	updates := []update{}
-	for rows.Next() {
-		var username, version, encoded string
-		if err := rows.Scan(&username, &version, &encoded); err != nil {
+	var updates []update
+	for _, table := range []string{"players", "players_archive"} {
+		rows, err := db.Query("SELECT rowid, score_history FROM " + table)
+		if err != nil {
+			metricDBErrors.WithLabelValues("purge").Inc()
+			return false
+		}
+		for rows.Next() {
+			var rowID int64
+			var encoded string
+			if err := rows.Scan(&rowID, &encoded); err != nil {
+				rows.Close()
+				metricDBErrors.WithLabelValues("purge").Inc()
+				return false
+			}
+			var scores []Score
+			if json.Unmarshal([]byte(encoded), &scores) != nil {
+				continue
+			}
+			kept := scores[:0]
+			for _, score := range scores {
+				if score.Time >= cutoffUnixMs {
+					kept = append(kept, score)
+				}
+			}
+			if len(kept) != len(scores) {
+				data, _ := json.Marshal(kept)
+				updates = append(updates, update{table: table, rowID: rowID, history: string(data)})
+			}
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			metricDBErrors.WithLabelValues("purge").Inc()
 			return false
 		}
-		var scores []Score
-		if json.Unmarshal([]byte(encoded), &scores) != nil {
-			continue
-		}
-		kept := scores[:0]
-		for _, score := range scores {
-			if score.Time >= cutoffUnixMs {
-				kept = append(kept, score)
-			}
-		}
-		if len(kept) != len(scores) {
-			data, _ := json.Marshal(kept)
-			updates = append(updates, update{username: username, version: version, history: string(data)})
-		}
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		metricDBErrors.WithLabelValues("purge").Inc()
-		return false
 	}
-	rows.Close()
 	if len(updates) == 0 {
 		return true
 	}
@@ -595,11 +600,7 @@ func purgeOldScoreHistory(db *sql.DB, cutoffUnixMs int64) bool {
 	}
 	defer tx.Rollback()
 	for _, item := range updates {
-		if _, err := tx.Exec(`UPDATE players SET score_history = ? WHERE username = ? AND version = ?`, item.history, item.username, item.version); err != nil {
-			metricDBErrors.WithLabelValues("purge").Inc()
-			return false
-		}
-		if _, err := tx.Exec(`UPDATE players_archive SET score_history = ? WHERE username = ? AND version = ?`, item.history, item.username, item.version); err != nil {
+		if _, err := tx.Exec("UPDATE "+item.table+" SET score_history = ? WHERE rowid = ?", item.history, item.rowID); err != nil {
 			metricDBErrors.WithLabelValues("purge").Inc()
 			return false
 		}
@@ -841,7 +842,11 @@ func (s *Server) storeDirtyOnce() {
 	gameRows := s.pendingGameRows
 	s.pendingGameRows = nil
 	s.mu.Unlock()
-	recordGameRows(s.db, gameRows) // off-lock; no-op when empty
+	if !recordGameRows(s.db, gameRows) {
+		s.mu.Lock()
+		s.pendingGameRows = append(gameRows, s.pendingGameRows...)
+		s.mu.Unlock()
+	}
 	if len(rows) == 0 {
 		return
 	}
@@ -913,7 +918,11 @@ func (s *Server) store() {
 	gameRows := s.pendingGameRows
 	s.pendingGameRows = nil
 	s.mu.Unlock()
-	recordGameRows(s.db, gameRows)
+	if !recordGameRows(s.db, gameRows) {
+		s.mu.Lock()
+		s.pendingGameRows = append(gameRows, s.pendingGameRows...)
+		s.mu.Unlock()
+	}
 	storeRows(s.db, rows)
 }
 
@@ -1002,15 +1011,15 @@ type gameParticipantRecord struct {
 	tickCount   int
 }
 
-func recordGameRows(db *sql.DB, rows []gameParticipantRecord) {
+func recordGameRows(db *sql.DB, rows []gameParticipantRecord) bool {
 	if db == nil || len(rows) == 0 {
-		return
+		return true
 	}
 	tx, err := db.Begin()
 	if err != nil {
 		metricDBErrors.WithLabelValues("game_rows_begin").Inc()
 		slog.Error("db game rows begin", "err", err)
-		return
+		return false
 	}
 	defer tx.Rollback()
 	part, err := tx.Prepare(`INSERT INTO game_participants (game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms, tick_count)
@@ -1018,7 +1027,7 @@ func recordGameRows(db *sql.DB, rows []gameParticipantRecord) {
 	if err != nil {
 		metricDBErrors.WithLabelValues("game_rows_prepare").Inc()
 		slog.Error("db game rows prepare", "err", err)
-		return
+		return false
 	}
 	defer part.Close()
 	for _, r := range rows {
@@ -1039,5 +1048,7 @@ func recordGameRows(db *sql.DB, rows []gameParticipantRecord) {
 	if err := tx.Commit(); err != nil {
 		metricDBErrors.WithLabelValues("game_rows_commit").Inc()
 		slog.Error("db game rows commit", "err", err)
+		return false
 	}
+	return true
 }

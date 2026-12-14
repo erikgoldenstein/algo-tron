@@ -707,6 +707,38 @@ func TestPurgeOldScoreHistory(t *testing.T) {
 	if len(scores) != 1 || scores[0].Type != 0 {
 		t.Fatalf("scores after purge = %+v, want only recent score", scores)
 	}
+
+	// A reclaimed username existing in both players and players_archive must
+	// keep each table's remaining score history distinct.
+	oldTime := now - accountPruneAfter.Milliseconds() - 10
+	activeHist, _ := json.Marshal([]Score{{Type: 1, Time: oldTime}, {Type: 1, Time: now, Elo: 1500}})
+	archiveHist, _ := json.Marshal([]Score{{Type: 0, Time: oldTime}, {Type: 0, Time: now, Elo: 900}})
+	if _, err := s.db.Exec(`UPDATE players SET score_history = ? WHERE username = 'alice'`, string(activeHist)); err != nil {
+		t.Fatalf("update active history: %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO players_archive (uuid, username, version, pw_hash, elo, score_history, bio, ts_mu, ts_sigma, first_seen_unix, last_seen_unix, archived_at_unix)
+		VALUES ('old-u', 'alice', '', 'h0', 900, ?, '{}', 250, 80, 1, 1, 1)`, string(archiveHist)); err != nil {
+		t.Fatalf("insert archive row: %v", err)
+	}
+	if !purgeOldScoreHistory(s.db, now-accountPruneAfter.Milliseconds()) {
+		t.Fatal("purgeOldScoreHistory with archive failed")
+	}
+	var gotActive, gotArchive string
+	if err := s.db.QueryRow(`SELECT score_history FROM players WHERE username = 'alice'`).Scan(&gotActive); err != nil {
+		t.Fatalf("read active: %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT score_history FROM players_archive WHERE username = 'alice'`).Scan(&gotArchive); err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
+	var activeScores, archiveScores []Score
+	_ = json.Unmarshal([]byte(gotActive), &activeScores)
+	_ = json.Unmarshal([]byte(gotArchive), &archiveScores)
+	if len(activeScores) != 1 || activeScores[0].Elo != 1500 {
+		t.Fatalf("active scores corrupted: %+v", activeScores)
+	}
+	if len(archiveScores) != 1 || archiveScores[0].Elo != 900 {
+		t.Fatalf("archive scores corrupted: %+v", archiveScores)
+	}
 }
 
 func TestArchiveOldGameParticipants(t *testing.T) {

@@ -252,19 +252,24 @@ func (s *Server) adminCreateLobby(w http.ResponseWriter, r *http.Request) {
 	if password != "" {
 		l.PasswordHash = hashPassword(s.secret, password)
 	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	if s.lobbies != nil {
+		if _, exists := s.lobbies[l.Name]; exists {
+			s.mu.Unlock()
+			http.Error(w, "Lobby already exists", http.StatusConflict)
+			return
+		}
+	}
+	s.mu.Unlock()
+	if _, err := s.db.Exec(`INSERT INTO lobbies (name, password_hash, max_players_per_board, created_unix) VALUES (?, ?, ?, ?)`, l.Name, l.PasswordHash, l.MaxPlayersPerBoard, l.CreatedAt.Unix()); err != nil {
+		http.Error(w, "Could not create lobby", http.StatusInternalServerError)
+		return
+	}
 	s.mu.Lock()
 	if s.lobbies == nil {
 		s.lobbies = map[string]*Lobby{}
-	}
-	if _, exists := s.lobbies[l.Name]; exists {
-		s.mu.Unlock()
-		http.Error(w, "Lobby already exists", http.StatusConflict)
-		return
-	}
-	if _, err := s.db.Exec(`INSERT INTO lobbies (name, password_hash, max_players_per_board, created_unix) VALUES (?, ?, ?, ?)`, l.Name, l.PasswordHash, l.MaxPlayersPerBoard, l.CreatedAt.Unix()); err != nil {
-		s.mu.Unlock()
-		http.Error(w, "Could not create lobby", http.StatusInternalServerError)
-		return
 	}
 	s.lobbies[l.Name] = l
 	s.broadcastBoardsLocked()
@@ -277,6 +282,8 @@ func (s *Server) adminUpdateLobby(w http.ResponseWriter, r *http.Request, name s
 	if !ok {
 		return
 	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	l := s.lobbyLocked(name)
 	if l == nil || name == defaultLobbyName {
@@ -305,31 +312,36 @@ func (s *Server) adminUpdateLobby(w http.ResponseWriter, r *http.Request, name s
 			passwordHash = hashPassword(s.secret, *request.Password)
 		}
 	}
-	_, err := s.db.Exec(`UPDATE lobbies SET password_hash = ?, max_players_per_board = ? WHERE name = ?`, passwordHash, max, name)
-	if err == nil {
-		l.PasswordHash = passwordHash
-		l.MaxPlayersPerBoard = max
-	}
+	lobbyName := l.Name
 	s.mu.Unlock()
-	if err != nil {
+	if _, err := s.db.Exec(`UPDATE lobbies SET password_hash = ?, max_players_per_board = ? WHERE name = ?`, passwordHash, max, name); err != nil {
 		http.Error(w, "Could not update lobby", http.StatusInternalServerError)
 		return
 	}
-	writeAdminJSON(w, http.StatusOK, lobbyResponse{Name: l.Name, PasswordRequired: passwordHash != "", MaxPlayersPerBoard: max})
+	s.mu.Lock()
+	if current := s.lobbyLocked(name); current != nil && name != defaultLobbyName {
+		current.PasswordHash = passwordHash
+		current.MaxPlayersPerBoard = max
+	}
+	s.mu.Unlock()
+	writeAdminJSON(w, http.StatusOK, lobbyResponse{Name: lobbyName, PasswordRequired: passwordHash != "", MaxPlayersPerBoard: max})
 }
 
 func (s *Server) adminDeleteLobby(w http.ResponseWriter, r *http.Request, name string) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	if s.lobbyLocked(name) == nil || name == defaultLobbyName {
 		s.mu.Unlock()
 		http.Error(w, "Not Found", http.StatusNotFound)
 		return
 	}
+	s.mu.Unlock()
 	if _, err := s.db.Exec(`DELETE FROM lobbies WHERE name = ?`, name); err != nil {
-		s.mu.Unlock()
 		http.Error(w, "Could not delete lobby", http.StatusInternalServerError)
 		return
 	}
+	s.mu.Lock()
 	delete(s.lobbies, name)
 	for _, p := range s.players {
 		if p.conn != nil && p.seat.Load() == nil && s.lobbyNameLocked(p) == name {

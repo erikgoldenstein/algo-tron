@@ -137,6 +137,22 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		pwHash = hashPassword(s.secret, password)
 	}
 	s.mu.Lock()
+	var heldPersistMu bool
+	needsReset := func() bool {
+		if existing := s.playerForVersionLocked(username, version); existing != nil {
+			return existing.PwHash != pwHash
+		}
+		account := s.accountPlayerLocked(username)
+		return account != nil && account.PwHash != pwHash
+	}
+	if needsReset() {
+		// Account recovery writes to SQLite and must serialize with storeLoop
+		// via persistMu while preserving lock order: persistMu -> Server.mu.
+		s.mu.Unlock()
+		s.persistMu.Lock()
+		heldPersistMu = true
+		s.mu.Lock()
+	}
 	p := s.playerForVersionLocked(username, version)
 	var accountReset bool
 	if p == nil {
@@ -144,6 +160,9 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		if account != nil && account.PwHash != pwHash {
 			if !s.accountPasswordResetAllowedLocked(username, now) {
 				s.mu.Unlock()
+				if heldPersistMu {
+					s.persistMu.Unlock()
+				}
 				metricTCPRejected.WithLabelValues("wrong_password").Inc()
 				reject("error", "ERROR_WRONG_PASSWORD")
 				return
@@ -156,6 +175,9 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 	} else if p.PwHash != pwHash {
 		if !s.accountPasswordResetAllowedLocked(username, now) {
 			s.mu.Unlock()
+			if heldPersistMu {
+				s.persistMu.Unlock()
+			}
 			metricTCPRejected.WithLabelValues("wrong_password").Inc()
 			reject("error", "ERROR_WRONG_PASSWORD")
 			return
@@ -175,6 +197,9 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 	}
 	if remaining := time.Until(p.reconnectAllowedAt); remaining > 0 {
 		s.mu.Unlock()
+		if heldPersistMu {
+			s.persistMu.Unlock()
+		}
 		metricTCPRejected.WithLabelValues("reconnect_penalty").Inc()
 		// Round up so the client never sees "0" while still penalized.
 		reject("error", fmt.Sprintf("ERROR_RECONNECT_PENALTY|%d", int(remaining/time.Second)+1))
@@ -186,7 +211,8 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		old.enqueue(formatPacket("error", "ERROR_ALREADY_CONNECTED"))
 		old.shutdown("replaced_by_new_connection")
 	}
-	ensureUUID(p)
+	joinUUID := ensureUUID(p)
+	joinHasPassword := p.PwHash != ""
 	p.LastSeen = now
 	if p.seat.Load() == nil {
 		if p.Lobby == "" {
@@ -219,11 +245,14 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 	if accountReset && !resetAccountRows(s.db, username, replacement) {
 		slog.Error("db account recovery persistence failed", "user", username)
 	}
+	if heldPersistMu {
+		s.persistMu.Unlock()
+	}
 	// Passwordless sessions are not durable identities. Do not even create a
 	// live IP record for them; disconnect cleanup remains defensive for rows
 	// left by older builds.
-	if p.PwHash != "" {
-		recordPlayerIP(s.db, s.secret, s.geo, ensureUUID(p), ip, now)
+	if joinHasPassword {
+		recordPlayerIP(s.db, s.secret, s.geo, joinUUID, ip, now)
 	}
 	go sink.run()
 
@@ -257,11 +286,14 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	current := p.conn == conn
+	passwordless := false
+	disconnectUUID := ensureUUID(p)
+	disconnectUser := p.Username
 	if current {
 		p.conn = nil
 		p.sink.Store(nil)
 		p.LastSeen = time.Now()
-		passwordless := p.PwHash == ""
+		passwordless = p.PwHash == ""
 		if passwordless {
 			key := playerKey(p.Username, versionOf(p))
 			if s.players[key] == p {
@@ -273,7 +305,7 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 			// not let a ledger row buffered before disconnect survive it.
 			kept := s.pendingGameRows[:0]
 			for _, row := range s.pendingGameRows {
-				if row.uuid != ensureUUID(p) {
+				if row.uuid != disconnectUUID {
 					kept = append(kept, row)
 				}
 			}
@@ -300,9 +332,9 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 	}
 	s.logBotDisconnectLocked(p, current, disconnectReason, ip, conn.RemoteAddr().String(), time.Since(connectedAt), packetCount, lim.strikes, readErr)
 	s.mu.Unlock()
-	if current && p.PwHash == "" {
-		if !purgePasswordlessPlayerData(s.db, ensureUUID(p)) {
-			slog.Error("db passwordless session purge failed", "user", p.Username, "uuid", ensureUUID(p))
+	if current && passwordless {
+		if !purgePasswordlessPlayerData(s.db, disconnectUUID) {
+			slog.Error("db passwordless session purge failed", "user", disconnectUser, "uuid", disconnectUUID)
 		}
 	}
 	closeMetricReason = disconnectReason
