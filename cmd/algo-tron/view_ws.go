@@ -8,7 +8,36 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type viewRateLimiter struct {
+	tokens  float64
+	updated time.Time
+}
+
+func (l *viewRateLimiter) allow(now time.Time) bool {
+	if l.updated.IsZero() {
+		l.tokens = viewWSRateBurst
+	} else if elapsed := now.Sub(l.updated).Seconds(); elapsed > 0 {
+		l.tokens += elapsed * viewWSRatePerSec
+		if l.tokens > viewWSRateBurst {
+			l.tokens = viewWSRateBurst
+		}
+	}
+	l.updated = now
+	if l.tokens < 1 {
+		return false
+	}
+	l.tokens--
+	return true
+}
+
 func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	tooMany := len(s.viewClients) >= maxViewClients
+	s.mu.Unlock()
+	if tooMany {
+		http.Error(w, "too many viewer connections", http.StatusServiceUnavailable)
+		return
+	}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	c, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -21,12 +50,16 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 		screenMode:      r.URL.Query().Get("screen") == "1",
 		scoreboardScope: "board", chatScope: "board",
 	}
-	go s.viewWriter(c, sink)
 
 	// Register the sink and enqueue the init message under one lock so no
 	// tick can slip between snapshot and registration. The viewer is
 	// auto-subscribed to the first running board.
 	s.mu.Lock()
+	if len(s.viewClients) >= maxViewClients {
+		s.mu.Unlock()
+		c.Close()
+		return
+	}
 	if len(s.games) > 0 {
 		sink.game = s.games[0]
 		// Increment BEFORE building the snapshot: a tick that read
@@ -39,9 +72,11 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 	s.viewClients[c] = sink
 	sink.ch <- init // fresh sink, buffer can't be full
 	s.mu.Unlock()
+	go s.viewWriter(c, sink)
 
 	// Read loop: detects disconnect and handles {"watch":"<gameId>"}
 	// subscription switches.
+	var lim viewRateLimiter
 	for {
 		_, data, err := c.ReadMessage()
 		if err != nil {
@@ -56,6 +91,9 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		metricViewerMessagesReceived.Inc()
+		if !lim.allow(time.Now()) {
+			continue
+		}
 		var req struct {
 			Watch      string              `json:"watch"`
 			Scoreboard *scoreboardQuery    `json:"scoreboard"`

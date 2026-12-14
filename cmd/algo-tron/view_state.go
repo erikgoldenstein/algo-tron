@@ -108,6 +108,7 @@ func (s *Server) boardLabelLocked(g *Game) string {
 }
 
 func (s *Server) boardListLocked() []boardMsg {
+	versionCounts := s.onlineVersionCountsLocked()
 	boards := []boardMsg{}
 	for _, g := range s.games {
 		g.mu.Lock()
@@ -119,7 +120,7 @@ func (s *Server) boardListLocked() []boardMsg {
 			if !st.alive {
 				continue
 			}
-			names = append(names, s.displayNameLocked(st.player))
+			names = append(names, displayNameWithCounts(st.player, versionCounts))
 		}
 		boards = append(boards, boardMsg{ID: g.id, Lobby: g.lobby, Label: s.boardLabelLocked(g), Tick: g.tick, Players: len(g.seats), Alive: len(g.aliveLocked()), Names: names})
 		g.mu.Unlock()
@@ -133,15 +134,17 @@ func (s *Server) boardListLocked() []boardMsg {
 // length. Caller holds Server.mu; the board state is read under g.mu.
 func buildGameMsgLocked(g *Game) *gameMsg {
 	s := g.server
+	versionCounts := s.onlineVersionCountsLocked()
+	label := s.boardLabelLocked(g)
 	g.mu.Lock()
-	m := &gameMsg{ID: g.id, Lobby: g.lobby, Label: s.boardLabelLocked(g), Width: g.width, Height: g.height}
+	m := &gameMsg{ID: g.id, Lobby: g.lobby, Label: label, Width: g.width, Height: g.height}
 	players := make([]*Player, 0, len(g.seats))
 	for _, st := range g.seats {
 		if !st.player.InternalBot {
 			players = append(players, st.player)
 		}
 		m.Players = append(m.Players, playerMsg{
-			ID: st.id, Username: st.player.Username, Name: s.displayNameLocked(st.player), Version: versionOf(st.player), Pos: st.pos,
+			ID: st.id, Username: st.player.Username, Name: displayNameWithCounts(st.player, versionCounts), Version: versionOf(st.player), Pos: st.pos,
 			Moves: append([]Vec2(nil), st.trail...),
 			Alive: st.alive, Chat: st.player.Chat, Bio: cloneBio(st.player.Bio),
 		})

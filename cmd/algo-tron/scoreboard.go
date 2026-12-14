@@ -224,6 +224,10 @@ func chartKey(entry ScoreboardEntry) string {
 // field; this flag lets the UI display a tag only when it is needed to
 // distinguish visible careers, including historical ones that are offline.
 func (s *Server) annotateVersionTagsLocked(entries []ScoreboardEntry) {
+	annotateVersionTags(entries)
+}
+
+func annotateVersionTags(entries []ScoreboardEntry) {
 	counts := map[string]int{}
 	for _, entry := range entries {
 		counts[entry.Username]++
@@ -243,13 +247,20 @@ func (s *Server) onlineVersionCountsLocked() map[string]int {
 	return counts
 }
 
-func (s *Server) displayNameLocked(p *Player) string {
+func displayNameWithCounts(p *Player, counts map[string]int) string {
 	if p == nil {
 		return ""
 	}
 	version := versionOf(p)
-	if s.onlineVersionCountsLocked()[p.Username] <= 1 || version == "" {
+	if counts[p.Username] <= 1 || version == "" {
 		return p.Username
 	}
 	return p.Username + "-" + version
+}
+
+func (s *Server) displayNameLocked(p *Player) string {
+	if p == nil {
+		return ""
+	}
+	return displayNameWithCounts(p, s.onlineVersionCountsLocked())
 }

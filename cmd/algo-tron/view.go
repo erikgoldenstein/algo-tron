@@ -98,7 +98,12 @@ func (s *Server) viewerHandler(metricsAuth string) http.Handler {
 }
 
 func (s *Server) listenHTTP(ctx context.Context, addr, metricsAuth string) error {
-	srv := &http.Server{Addr: addr, Handler: s.viewerHandler(metricsAuth)}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.viewerHandler(metricsAuth),
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

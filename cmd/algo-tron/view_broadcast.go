@@ -82,30 +82,50 @@ func (s *Server) broadcastTCPShutdownLocked() {
 	}
 }
 
+type viewerScopeKey struct {
+	scope      string
+	lobby      string
+	screenMode bool
+}
+
 func (s *Server) broadcastEndLocked(gameID string) {
 	if len(s.viewClients) == 0 {
 		return
 	}
+	payloads := make(map[viewerScopeKey][]byte, 4)
 	for c, sink := range s.viewClients {
-		m := endMsg{Type: "end", GameID: gameID, LastWinners: s.viewState.LastWinners, ScoreboardScope: "board"}
-		if sink.scoreboardScope == "global" {
-			m.ScoreboardScope = "global"
-			if sink.screenMode {
-				m.Scoreboard = s.screenScoreboardLocked()
-				m.ChartData = buildChartDataLocked(s.players, m.Scoreboard)
-			} else {
-				m.Scoreboard = s.viewState.Scoreboard
-				m.ScoreboardHasMore = s.viewState.ScoreboardHasMore
-				m.ChartData = s.viewState.ChartData
-			}
-		} else if sink.scoreboardScope == "lobby" {
-			m.ScoreboardScope = "lobby"
-			q := scoreboardQuery{Period: "online", Sort: "ts", Lobby: sink.scoreboardLobby, Limit: defaultScoreboardLimit}
-			m.Scoreboard, m.ScoreboardHasMore = s.scoreboardPageLocked(q)
-			m.Lobby = sink.scoreboardLobby
-			m.ChartData = buildChartDataLocked(s.players, m.Scoreboard)
+		scope := sink.scoreboardScope
+		lobby := ""
+		screenMode := false
+		if scope == "global" {
+			screenMode = sink.screenMode
+		} else if scope == "lobby" {
+			lobby = sink.scoreboardLobby
+		} else {
+			scope = "board"
 		}
-		data, _ := json.Marshal(m)
+		key := viewerScopeKey{scope: scope, lobby: lobby, screenMode: screenMode}
+		data, ok := payloads[key]
+		if !ok {
+			m := endMsg{Type: "end", GameID: gameID, LastWinners: s.viewState.LastWinners, ScoreboardScope: scope}
+			if scope == "global" {
+				if screenMode {
+					m.Scoreboard = s.screenScoreboardLocked()
+					m.ChartData = buildChartDataLocked(s.players, m.Scoreboard)
+				} else {
+					m.Scoreboard = s.viewState.Scoreboard
+					m.ScoreboardHasMore = s.viewState.ScoreboardHasMore
+					m.ChartData = s.viewState.ChartData
+				}
+			} else if scope == "lobby" {
+				q := scoreboardQuery{Period: "online", Sort: "ts", Lobby: lobby, Limit: defaultScoreboardLimit}
+				m.Scoreboard, m.ScoreboardHasMore = s.scoreboardPageLocked(q)
+				m.Lobby = lobby
+				m.ChartData = buildChartDataLocked(s.players, m.Scoreboard)
+			}
+			data, _ = json.Marshal(m)
+			payloads[key] = data
+		}
 		s.sendToSinkLocked(c, sink, data)
 	}
 }
@@ -114,34 +134,60 @@ func (s *Server) broadcastScoreboardLocked() {
 	if len(s.viewClients) == 0 {
 		return
 	}
+	payloads := make(map[viewerScopeKey][]byte, 4)
+	var (
+		hasGlobalStats bool
+		globalPlayers  int
+		globalAlive    int
+		nowMs          = time.Now().UnixMilli()
+	)
 	for c, sink := range s.viewClients {
 		if sink.scoreboardScope == "board" || sink.scoreboardScope == "" {
 			continue
 		}
-		q := scoreboardQuery{Period: "online", Sort: "ts", Limit: defaultScoreboardLimit}
-		var entries []ScoreboardEntry
-		var hasMore bool
-		players, alive := s.globalViewerStatsLocked()
-		if sink.scoreboardScope == "lobby" {
-			q.Lobby = sink.scoreboardLobby
-			entries, hasMore = s.scoreboardPageLocked(q)
-			players, alive = s.viewerLobbyStatsLocked(q.Lobby)
-		} else if sink.screenMode {
-			entries = s.screenScoreboardLocked()
+		scope := sink.scoreboardScope
+		lobby := ""
+		screenMode := false
+		if scope == "lobby" {
+			lobby = sink.scoreboardLobby
 		} else {
-			entries = s.viewState.Scoreboard
-			hasMore = s.viewState.ScoreboardHasMore
+			screenMode = sink.screenMode
 		}
-		chartData := s.viewState.ChartData
-		if q.Lobby != "" {
-			chartData = buildChartDataLocked(s.players, entries)
+		key := viewerScopeKey{scope: scope, lobby: lobby, screenMode: screenMode}
+		data, ok := payloads[key]
+		if !ok {
+			q := scoreboardQuery{Period: "online", Sort: "ts", Lobby: lobby, Limit: defaultScoreboardLimit}
+			var entries []ScoreboardEntry
+			var hasMore bool
+			var players, alive int
+			if scope == "lobby" {
+				entries, hasMore = s.scoreboardPageLocked(q)
+				players, alive = s.viewerLobbyStatsLocked(lobby)
+			} else {
+				if !hasGlobalStats {
+					globalPlayers, globalAlive = s.globalViewerStatsLocked()
+					hasGlobalStats = true
+				}
+				players, alive = globalPlayers, globalAlive
+				if screenMode {
+					entries = s.screenScoreboardLocked()
+				} else {
+					entries = s.viewState.Scoreboard
+					hasMore = s.viewState.ScoreboardHasMore
+				}
+			}
+			chartData := s.viewState.ChartData
+			if lobby != "" {
+				chartData = buildChartDataLocked(s.players, entries)
+			}
+			data, _ = json.Marshal(scoreboardMsg{
+				Type: "scoreboard", Period: q.Period, Sort: q.Sort, Offset: 0,
+				Lobby: q.Lobby, Entries: entries, HasMore: hasMore,
+				Players: players, Alive: alive, ChartData: chartData,
+				ComputedAt: nowMs,
+			})
+			payloads[key] = data
 		}
-		data, _ := json.Marshal(scoreboardMsg{
-			Type: "scoreboard", Period: q.Period, Sort: q.Sort, Offset: 0,
-			Lobby: q.Lobby, Entries: entries, HasMore: hasMore,
-			Players: players, Alive: alive, ChartData: chartData,
-			ComputedAt: time.Now().UnixMilli(),
-		})
 		s.sendToSinkLocked(c, sink, data)
 	}
 }

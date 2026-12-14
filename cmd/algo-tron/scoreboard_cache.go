@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // The period scoreboards (all/daily/monthly/halfyear) are expensive to build;
@@ -22,6 +24,7 @@ type cachedBoard struct {
 type boardCache struct {
 	mu sync.Mutex
 	m  map[string]*cachedBoard
+	sf singleflight.Group
 }
 
 func (s *Server) invalidateScoreCachesLocked() {
@@ -57,18 +60,23 @@ func (s *Server) boardSnapshot(period string) ([]ScoreboardEntry, time.Time) {
 
 // storeBoard recomputes a period board and replaces its cache entry. The heavy
 // compute runs without boards.mu held (it takes Server.mu internally), so
-// viewers reading the cache aren't blocked behind it. Replacing the entry also
-// clears the refreshing flag.
+// viewers reading the cache aren't blocked behind it. singleflight deduplicates
+// concurrent cold or hard-TTL-expired recomputes for the same period.
 func (s *Server) storeBoard(period string) ([]ScoreboardEntry, time.Time) {
-	entries := s.computeBoardEntries(period)
-	at := time.Now()
-	s.boards.mu.Lock()
-	if s.boards.m == nil {
-		s.boards.m = map[string]*cachedBoard{}
-	}
-	s.boards.m[period] = &cachedBoard{entries: entries, computedAt: at}
-	s.boards.mu.Unlock()
-	return entries, at
+	v, _, _ := s.boards.sf.Do(period, func() (any, error) {
+		entries := s.computeBoardEntries(period)
+		at := time.Now()
+		cb := &cachedBoard{entries: entries, computedAt: at}
+		s.boards.mu.Lock()
+		if s.boards.m == nil {
+			s.boards.m = map[string]*cachedBoard{}
+		}
+		s.boards.m[period] = cb
+		s.boards.mu.Unlock()
+		return cb, nil
+	})
+	cb := v.(*cachedBoard)
+	return cb.entries, cb.computedAt
 }
 
 // computeBoardEntries builds the full unsorted board for a period. Retired
@@ -169,9 +177,7 @@ func (s *Server) scoreboardCachedPage(q scoreboardQuery) ([]ScoreboardEntry, boo
 		}
 		entries = append(entries, e)
 	}
-	s.mu.Lock()
-	s.annotateVersionTagsLocked(entries)
-	s.mu.Unlock()
+	annotateVersionTags(entries)
 	sortEntries(entries, q.Sort)
 	oldSeen := map[string]int{}
 	for i := range entries {

@@ -328,8 +328,9 @@ func dbPragma(db *sql.DB, pragma string) float64 {
 
 type metricResponseWriter struct {
 	http.ResponseWriter
-	status int
-	bytes  int
+	status   int
+	bytes    int
+	hijacked bool
 }
 
 func (w *metricResponseWriter) WriteHeader(status int) {
@@ -355,7 +356,20 @@ func (w *metricResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, errors.New("response writer does not support hijacking")
 	}
-	return hijacker.Hijack()
+	conn, rw, err := hijacker.Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return conn, rw, err
+}
+
+func metricHTTPMethodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return "OTHER"
+	}
 }
 
 func instrumentHTTP(next http.Handler) http.Handler {
@@ -363,16 +377,21 @@ func instrumentHTTP(next http.Handler) http.Handler {
 		start := time.Now()
 		mw := &metricResponseWriter{ResponseWriter: w}
 		next.ServeHTTP(mw, r)
-		status := mw.status
-		if status == 0 {
-			status = http.StatusOK
-		}
+		method := metricHTTPMethodLabel(r.Method)
 		route := r.Pattern
 		if route == "" {
 			route = "unmatched"
 		}
-		metricHTTPRequests.WithLabelValues(r.Method, route, strconv.Itoa(status)).Inc()
-		metricHTTPDuration.WithLabelValues(r.Method, route).Observe(time.Since(start).Seconds())
+		if mw.hijacked {
+			metricHTTPRequests.WithLabelValues(method, route, strconv.Itoa(http.StatusSwitchingProtocols)).Inc()
+			return
+		}
+		status := mw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		metricHTTPRequests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
+		metricHTTPDuration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
 		metricHTTPResponseBytes.WithLabelValues(route).Observe(float64(mw.bytes))
 	})
 }
@@ -380,7 +399,12 @@ func instrumentHTTP(next http.Handler) http.Handler {
 func listenMetrics(ctx context.Context, addr string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
-	srv := &http.Server{Addr: addr, Handler: mux}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
