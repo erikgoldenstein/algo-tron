@@ -148,3 +148,45 @@ func TestRatingIgnoresInternalBots(t *testing.T) {
 		t.Errorf("bot1 rating changed: elo=%v mu=%v sigma=%v", bot1.Elo, bot1.TsMu, bot1.TsSigma)
 	}
 }
+
+func TestTrueSkillLargeUpsetNoCollapse(t *testing.T) {
+	// Large negative t (e.g. t = -8, t = -30) must follow the Mills ratio
+	// asymptote v(t) ~ -t and keep w(t) in (0, 1) so upsets award large rating
+	// updates and shrink variance rather than inflating it.
+	v8, w8 := trueskillVW(-8.0)
+	if v8 < 8.0 || v8 > 8.3 {
+		t.Fatalf("trueskillVW(-8) v = %v, want ~8.12", v8)
+	}
+	if w8 <= 0 || w8 >= 1 {
+		t.Fatalf("trueskillVW(-8) w = %v, want in (0, 1)", w8)
+	}
+	v30, w30 := trueskillVW(-30.0)
+	if v30 < 30.0 || v30 > 30.1 {
+		t.Fatalf("trueskillVW(-30) v = %v, want ~30.03", v30)
+	}
+	if w30 <= 0 || w30 >= 1 {
+		t.Fatalf("trueskillVW(-30) w = %v, want in (0, 1)", w30)
+	}
+
+	underdog := &Player{Username: "underdog", TsMu: 50, TsSigma: 30}
+	favorite := &Player{Username: "favorite", TsMu: 2500, TsSigma: 30}
+	g := bareGame(nil, underdog, favorite)
+	g.updateTrueSkillLocked([]*Seat{underdog.seat.Load()})
+	if underdog.TsMu <= 50+10 {
+		t.Fatalf("underdog upset TsMu = %v, expected substantial gain", underdog.TsMu)
+	}
+	if underdog.TsSigma >= 30 {
+		t.Fatalf("underdog upset TsSigma = %v, expected shrinkage below 30", underdog.TsSigma)
+	}
+}
+
+func TestTrueSkillSoloHumanNoTauDrift(t *testing.T) {
+	human := &Player{Username: "solo", Elo: 1000, TsMu: 300, TsSigma: 40}
+	bot := &Player{Username: "alice", InternalBot: true, Elo: 1000, TsMu: tsMu0, TsSigma: tsSigma0}
+	g := bareGame(nil, human, bot)
+	g.updateEloLocked([]*Seat{human.seat.Load()})
+	g.updateTrueSkillLocked([]*Seat{human.seat.Load()})
+	if human.Elo != 1000 || human.TsMu != 300 || human.TsSigma != 40 {
+		t.Fatalf("solo human vs bots rating drifted: elo=%v mu=%v sigma=%v", human.Elo, human.TsMu, human.TsSigma)
+	}
+}

@@ -23,6 +23,11 @@ func (g *Game) updateEloLocked(winners []*Seat) {
 		}
 		old[st] = st.player.Elo
 	}
+	opponents := len(old) - 1
+	if opponents <= 0 {
+		return
+	}
+	scale := 1.0 / float64(opponents)
 	for _, st := range g.seats {
 		if st.player.InternalBot {
 			continue
@@ -42,7 +47,7 @@ func (g *Game) updateEloLocked(winners []*Seat) {
 				score = 0.5
 			}
 			expected := 1.0 / (1.0 + math.Pow(10, (old[opponent]-old[st])/400.0))
-			delta += eloKFactor * (score - expected)
+			delta += scale * eloKFactor * (score - expected)
 		}
 		st.player.Elo += delta
 	}
@@ -80,12 +85,33 @@ func (g *Game) placesLocked(winners []*Seat) map[*Seat]int {
 	return place
 }
 
+// trueskillVW computes the truncated-Gaussian update factors v(t) = φ(t)/Φ(t)
+// and w(t) = v(t)(v(t)+t) without catastrophic cancellation for large negative
+// t (large upsets). Using Erfc(-t/sqrt(2)) preserves full float64 precision
+// down to t ≈ -25; below that, the Mills ratio asymptotic expansion applies.
+func trueskillVW(t float64) (v, w float64) {
+	if t < -25.0 {
+		v = -t - 1.0/t
+		w = 1.0 - 1.0/(t*t)
+		return v, w
+	}
+	cdf := 0.5 * math.Erfc(-t/math.Sqrt2)
+	pdf := math.Exp(-t*t/2) / math.Sqrt(2*math.Pi)
+	v = pdf / cdf
+	w = v * (v + t)
+	if w < 0 {
+		w = 0
+	} else if w > 1 {
+		w = 1
+	}
+	return v, w
+}
+
 // updateTrueSkillLocked applies a free-for-all TrueSkill update using the
-// pairwise approximation from the TrueSkill paper: each player's rating is
-// updated against every opponent based on the FFA ranking (winners share
-// place 1; losers are ranked by death tick). Same-place pairs (co-deaths,
-// joint wins) are skipped; we treat them as no-information matchups rather
-// than ε-draws. Caller holds Server.mu; the board is quiescent.
+// pairwise approximation from the TrueSkill paper, normalized by the number of
+// human opponents so large boards don't swing ratings or collapse variance
+// disproportionately compared to small boards. Same-place pairs (co-deaths,
+// joint wins) are skipped. Caller holds Server.mu; the board is quiescent.
 func (g *Game) updateTrueSkillLocked(winners []*Seat) {
 	if len(g.seats) == 0 {
 		return
@@ -99,12 +125,18 @@ func (g *Game) updateTrueSkillLocked(winners []*Seat) {
 		}
 		old[st] = snap{st.player.TsMu, st.player.TsSigma * st.player.TsSigma}
 	}
+	opponents := len(old) - 1
+	if opponents <= 0 {
+		return
+	}
+	scale := 1.0 / float64(opponents)
 	for _, st := range g.seats {
 		if st.player.InternalBot {
 			continue
 		}
 		muP, s2P := old[st].mu, old[st].sigma2
-		muNew, s2New := muP, s2P
+		muDelta := 0.0
+		sigmaDecay := 0.0
 		for _, other := range g.seats {
 			if other == st || other.player.InternalBot || place[st] == place[other] {
 				continue
@@ -116,16 +148,12 @@ func (g *Game) updateTrueSkillLocked(winners []*Seat) {
 			if place[st] > place[other] {
 				t, sign = (muQ-muP)/c, -1.0
 			}
-			cdf := 0.5 * (1 + math.Erf(t/math.Sqrt2))
-			if cdf < 1e-12 {
-				cdf = 1e-12
-			}
-			pdf := math.Exp(-t*t/2) / math.Sqrt(2*math.Pi)
-			v := pdf / cdf
-			w := v * (v + t)
-			muNew += sign * (s2P / c) * v
-			s2New *= 1 - (s2P/c2)*w
+			v, w := trueskillVW(t)
+			muDelta += scale * sign * (s2P / c) * v
+			sigmaDecay += scale * (s2P / c2) * w
 		}
+		muNew := muP + muDelta
+		s2New := s2P * (1 - sigmaDecay)
 		// Dynamics drift: bump variance so ratings stay responsive over time.
 		s2New += tsTau * tsTau
 		if s2New < 1e-6 {
