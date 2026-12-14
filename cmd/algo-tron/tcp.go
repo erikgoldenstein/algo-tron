@@ -49,6 +49,12 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		writePacket(w, parts...)
 	}
 
+	if s.shuttingDown.Load() {
+		metricTCPRejected.WithLabelValues("server_restarting").Inc()
+		reject("error", "ERROR_SERVER_RESTARTING")
+		return
+	}
+
 	if proxyProtocol {
 		_ = conn.SetReadDeadline(time.Now().Add(joinTimeout))
 		proxyIP, err := readProxyProtocolIP(r)
@@ -152,6 +158,15 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		s.persistMu.Lock()
 		heldPersistMu = true
 		s.mu.Lock()
+	}
+	if s.shuttingDown.Load() {
+		s.mu.Unlock()
+		if heldPersistMu {
+			s.persistMu.Unlock()
+		}
+		metricTCPRejected.WithLabelValues("server_restarting").Inc()
+		reject("error", "ERROR_SERVER_RESTARTING")
+		return
 	}
 	p := s.playerForVersionLocked(username, version)
 	var accountReset bool

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"math"
 	"net"
@@ -157,7 +158,9 @@ func startE2EServer(b *testing.B) (tcpAddr, httpAddr string, stop func(), gameSr
 		b.Fatalf("listen http: %v", err)
 	}
 
-	go s.matchmakerLoop()
+	mmCtx, cancelMM := context.WithCancel(context.Background())
+	b.Cleanup(cancelMM)
+	go s.matchmakerLoop(mmCtx)
 	go func() {
 		for {
 			c, err := tcpLn.Accept()

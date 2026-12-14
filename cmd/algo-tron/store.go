@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -614,45 +615,50 @@ func purgeOldScoreHistory(db *sql.DB, cutoffUnixMs int64) bool {
 
 // retentionLoop keeps the 14-month boundary true while the server remains up,
 // not only after a restart.
-func (s *Server) retentionLoop() {
+func (s *Server) retentionLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
-	for range ticker.C {
-		cutoff := time.Now().Add(-accountPruneAfter)
-		// Serialize maintenance with normal persistence, but do not hold
-		// Server.mu during SQLite work. Game ticks can continue while the
-		// retention transaction runs.
-		s.persistMu.Lock()
-		archiveOldGameParticipants(s.db, time.Now().Add(-gameLedgerRetention).UnixMilli())
-		accountsPurged := purgeIdleAccounts(s.db, cutoff.Unix())
-		purgeOldScoreHistory(s.db, cutoff.UnixMilli())
-		pruneOldGameParticipantArchive(s.db, cutoff.UnixMilli())
-		purgeOldGameParticipants(s.db, cutoff.UnixMilli())
-		s.persistMu.Unlock()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cutoff := time.Now().Add(-accountPruneAfter)
+			// Serialize maintenance with normal persistence, but do not hold
+			// Server.mu during SQLite work. Game ticks can continue while the
+			// retention transaction runs.
+			s.persistMu.Lock()
+			archiveOldGameParticipants(s.db, time.Now().Add(-gameLedgerRetention).UnixMilli())
+			accountsPurged := purgeIdleAccounts(s.db, cutoff.Unix())
+			purgeOldScoreHistory(s.db, cutoff.UnixMilli())
+			pruneOldGameParticipantArchive(s.db, cutoff.UnixMilli())
+			purgeOldGameParticipants(s.db, cutoff.UnixMilli())
+			s.persistMu.Unlock()
 
-		changed := false
-		s.mu.Lock()
-		if accountsPurged {
-			for key, p := range s.players {
-				if trimScoreHistoryBefore(p, cutoff.UnixMilli()) {
-					s.markDirtyLocked(p)
-					changed = true
-				}
-				if p.conn == nil && p.sink.Load() == nil && !p.LastSeen.IsZero() && p.LastSeen.Before(cutoff) {
-					delete(s.dirty, p)
-					delete(s.players, key)
-					changed = true
+			changed := false
+			s.mu.Lock()
+			if accountsPurged {
+				for key, p := range s.players {
+					if trimScoreHistoryBefore(p, cutoff.UnixMilli()) {
+						s.markDirtyLocked(p)
+						changed = true
+					}
+					if p.conn == nil && p.sink.Load() == nil && !p.LastSeen.IsZero() && p.LastSeen.Before(cutoff) {
+						delete(s.dirty, p)
+						delete(s.players, key)
+						changed = true
+					}
 				}
 			}
+			if changed {
+				s.updateScoreboardLocked()
+				s.broadcastScoreboardLocked()
+			}
+			// Purges can invalidate both the modal history cache and period
+			// scoreboard caches even when no expired player was in memory.
+			s.invalidateScoreCachesLocked()
+			s.mu.Unlock()
 		}
-		if changed {
-			s.updateScoreboardLocked()
-			s.broadcastScoreboardLocked()
-		}
-		// Purges can invalidate both the modal history cache and period
-		// scoreboard caches even when no expired player was in memory.
-		s.invalidateScoreCachesLocked()
-		s.mu.Unlock()
 	}
 }
 
@@ -816,9 +822,14 @@ func (s *Server) queueStoreLocked() {
 
 // storeLoop is the persister goroutine: on each signal it snapshots the
 // dirty players under the lock, then writes them to SQLite off-lock.
-func (s *Server) storeLoop() {
-	for range s.storeSignal {
-		s.storeDirtyOnce()
+func (s *Server) storeLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.storeSignal:
+			s.storeDirtyOnce()
+		}
 	}
 }
 

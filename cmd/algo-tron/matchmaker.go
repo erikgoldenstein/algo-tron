@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"sort"
 	"time"
 )
@@ -28,16 +29,22 @@ import (
 // rating variance: the queue is split into k contiguous slices of the
 // rating-sorted list, so each board's skill spread shrinks roughly like 1/k.
 // A hard cap (matchWaitCap) bounds the worst-case wait regardless of score.
-func (s *Server) matchmakerLoop() {
+func (s *Server) matchmakerLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	for {
-		time.Sleep(time.Second)
-		s.mu.Lock()
-		// Housekeeping piggybacks on the 1 Hz cadence: chat expiry used
-		// to run inside every tick of every board, which scanned all
-		// players at tick rate for a 5s-resolution effect.
-		s.clearExpiredChatsLocked()
-		s.matchmakeLocked(time.Now())
-		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.mu.Lock()
+			// Housekeeping piggybacks on the 1 Hz cadence: chat expiry used
+			// to run inside every tick of every board, which scanned all
+			// players at tick rate for a 5s-resolution effect.
+			s.clearExpiredChatsLocked()
+			s.matchmakeLocked(time.Now())
+			s.mu.Unlock()
+		}
 	}
 }
 

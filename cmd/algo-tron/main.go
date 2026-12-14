@@ -82,6 +82,9 @@ func run() error {
 	purgeOldGameParticipants(db, time.Now().Add(-accountPruneAfter).UnixMilli())
 	purgeOldScoreHistory(db, time.Now().Add(-accountPruneAfter).UnixMilli())
 
+	bgCtx, cancelBg := context.WithCancel(context.Background())
+	defer cancelBg()
+
 	s := &Server{
 		players:       map[string]*Player{},
 		ipCount:       map[string]int{},
@@ -96,6 +99,7 @@ func run() error {
 		publicViewURL: *publicViewScheme + "://" + *publicView,
 		fillerBots:    true,
 		storeSignal:   make(chan struct{}, 1),
+		shutdownCtx:   bgCtx,
 	}
 	s.viewState.ServerInfoList = []ServerInfo{{Host: hostOnly(*publicTCP), Port: portOnly(*publicTCP)}}
 	s.viewState.ViewInfoList = []ServerInfo{{Host: hostOnly(*publicView), Port: portOnly(*publicView), Scheme: *publicViewScheme}}
@@ -114,6 +118,7 @@ func run() error {
 	go func() {
 		<-sigCtx.Done()
 		slog.Info("shutdown signal received; draining viewers and bots", "drain", shutdownDrain)
+		s.shuttingDown.Store(true)
 		s.mu.Lock()
 		s.broadcastShutdownLocked()
 		s.broadcastTCPShutdownLocked()
@@ -122,10 +127,17 @@ func run() error {
 		cancelDrain()
 	}()
 
-	go s.matchmakerLoop()
-	go s.statsLoop()
-	go s.storeLoop()
-	go s.retentionLoop()
+	startBG := func(fn func(context.Context)) {
+		s.bgWG.Add(1)
+		go func() {
+			defer s.bgWG.Done()
+			fn(bgCtx)
+		}()
+	}
+	startBG(s.matchmakerLoop)
+	startBG(s.statsLoop)
+	startBG(s.storeLoop)
+	startBG(s.retentionLoop)
 
 	g, gctx := errgroup.WithContext(drainCtx)
 	g.Go(func() error { return s.listenTCP(gctx, *tcpAddr, *proxyProtocol) })
@@ -136,6 +148,9 @@ func run() error {
 
 	slog.Info("listening", "tcp", *tcpAddr, "view", *viewAddr, "metrics", *metricsAddr, "view_metrics", *viewMetricsAuth != "")
 	err = g.Wait()
+	s.shuttingDown.Store(true)
+	cancelBg()
+	s.bgWG.Wait()
 	// Final synchronous store so ratings from games that ended since the
 	// persister's last run survive the shutdown.
 	s.store()

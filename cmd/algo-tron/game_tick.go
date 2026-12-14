@@ -19,6 +19,7 @@ import (
 // blocking I/O.
 func (g *Game) run() {
 	s := g.server
+	ctx := s.context()
 	var lastTick time.Time
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
@@ -28,13 +29,20 @@ func (g *Game) run() {
 	// resolved by the deterministic clockwise fallback during pre-movement.
 	next := time.Now().Add(firstTickGrace)
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		rate := baseTickrate + int(time.Since(g.startTime).Seconds())/tickIncreaseSeconds
 		interval := time.Second / time.Duration(rate)
 		g.tickNs.Store(int64(interval))
 		next = next.Add(interval)
 		if d := time.Until(next); d > 0 {
 			timer.Reset(d)
-			<-timer.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
 		} else {
 			metricTickDeadlineMisses.Inc()
 			metricTickSchedulerLag.Observe((-d).Seconds())

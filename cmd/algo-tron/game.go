@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"math/rand/v2"
 	"time"
@@ -11,27 +12,32 @@ import (
 // build + fanout durations (from tickLocked atomics). Cheap to add, and the
 // only way to spot per-tick regressions on the live server without rerunning
 // the benchmarks. Skips emitting while idle (no game) to keep logs quiet.
-func (s *Server) statsLoop() {
+func (s *Server) statsLoop(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	s.updateDisconnectStats() // populate gauges at boot instead of waiting a minute
-	for range t.C {
-		s.updateDisconnectStats()
-		s.mu.Lock()
-		players := len(s.players)
-		viewers := len(s.viewClients)
-		boards := len(s.games)
-		s.mu.Unlock()
-		if boards == 0 {
-			continue
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.updateDisconnectStats()
+			s.mu.Lock()
+			players := len(s.players)
+			viewers := len(s.viewClients)
+			boards := len(s.games)
+			s.mu.Unlock()
+			if boards == 0 {
+				continue
+			}
+			slog.Info("stats",
+				"boards", boards,
+				"players", players,
+				"viewers", viewers,
+				"tick_ms", time.Duration(s.tickDurNs.Load()).Milliseconds(),
+				"fanout_ms", time.Duration(s.fanoutDurNs.Load()).Milliseconds(),
+			)
 		}
-		slog.Info("stats",
-			"boards", boards,
-			"players", players,
-			"viewers", viewers,
-			"tick_ms", time.Duration(s.tickDurNs.Load()).Milliseconds(),
-			"fanout_ms", time.Duration(s.fanoutDurNs.Load()).Milliseconds(),
-		)
 	}
 }
 
@@ -64,7 +70,11 @@ func (g *Game) startLocked() {
 	g.broadcastAliveLocked(frame)
 	g.mu.Unlock()
 	g.server.broadcastBoardsLocked()
-	go g.run()
+	g.server.bgWG.Add(1)
+	go func() {
+		defer g.server.bgWG.Done()
+		g.run()
+	}()
 }
 
 // snapshotFrameLocked builds the start-style wire frame describing every

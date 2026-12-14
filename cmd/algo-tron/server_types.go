@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,17 @@ type Server struct {
 	// Tests set this to a buffered channel to collect jitter for analysis;
 	// production leaves it nil.
 	tickOffsetCh chan float64
+
+	shutdownCtx  context.Context
+	shuttingDown atomic.Bool
+	bgWG         sync.WaitGroup
+}
+
+func (s *Server) context() context.Context {
+	if s != nil && s.shutdownCtx != nil {
+		return s.shutdownCtx
+	}
+	return context.Background()
 }
 
 // viewerSink is the per-viewer outbound queue of delta JSON messages. ch is
