@@ -176,8 +176,18 @@
               description = ''
                 If non-empty (`user:pass`), also expose Prometheus `/metrics` on the viewer HTTP listener,
                 protected by HTTP Basic auth (Prometheus-compatible).
-                The literal value ends up in the world-readable Nix store and in `systemctl show`;
-                use `lib.fileContents` with sops-nix / agenix if that matters for your threat model.
+                WARNING: The literal value ends up in the world-readable Nix store and in `ExecStart` argv;
+                do NOT use `lib.fileContents` here. Prefer `view.metricsAuthEnvironmentFile` with sops-nix / agenix instead.
+              '';
+            };
+
+            view.metricsAuthEnvironmentFile = lib.mkOption {
+              type = lib.types.nullOr lib.types.path;
+              default = null;
+              example = "/run/secrets/algo-tron-metrics.env";
+              description = ''
+                Path to a systemd `EnvironmentFile` defining `ALGO_TRON_VIEW_METRICS_AUTH=user:pass`
+                (e.g., rendered by sops-nix or agenix) so credentials stay out of the Nix store and argv.
               '';
             };
 
@@ -214,6 +224,7 @@
                 User = cfg.user;
                 Group = cfg.group;
                 StateDirectory = "algo-tron";
+                EnvironmentFile = lib.mkIf (cfg.view.metricsAuthEnvironmentFile != null) cfg.view.metricsAuthEnvironmentFile;
                 ExecStart = "${package}/bin/algo-tron ${lib.escapeShellArgs args}";
                 Restart = "on-failure";
                 RestartSec = "5s";

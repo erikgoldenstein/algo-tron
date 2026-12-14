@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -112,14 +111,7 @@ func (s *Server) isAdminRequest(r *http.Request) bool {
 }
 
 func adminLoginClientKey(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	if r.RemoteAddr != "" {
-		return r.RemoteAddr
-	}
-	return "unknown"
+	return httpClientKey(r)
 }
 
 func (s *Server) adminLoginRetryAfter(key string, now time.Time) time.Duration {
@@ -247,8 +239,8 @@ func (s *Server) adminResetUserPasswordHTTP(w http.ResponseWriter, r *http.Reque
 	if !s.requireAdmin(w, r) {
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}

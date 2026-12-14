@@ -106,3 +106,40 @@ func TestAdminLoginRotatesCookie(t *testing.T) {
 		t.Fatalf("invalid login status = %d, want 401", badRR.Code)
 	}
 }
+
+func TestHTTPClientKeyTrustedProxy(t *testing.T) {
+	// Loopback proxy honors X-Real-IP and X-Forwarded-For.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "127.0.0.1:45678"
+	req.Header.Set("X-Real-IP", "203.0.113.10")
+	if got := httpClientKey(req); got != "203.0.113.10" {
+		t.Fatalf("loopback X-Real-IP = %q, want 203.0.113.10", got)
+	}
+
+	req2 := httptest.NewRequest("GET", "/", nil)
+	req2.RemoteAddr = "[::1]:45678"
+	req2.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.20")
+	if got := httpClientKey(req2); got != "203.0.113.20" {
+		t.Fatalf("loopback X-Forwarded-For = %q, want 203.0.113.20", got)
+	}
+
+	// Non-loopback peer must NOT be able to spoof rate-limit keys.
+	req3 := httptest.NewRequest("GET", "/", nil)
+	req3.RemoteAddr = "198.51.100.50:45678"
+	req3.Header.Set("X-Real-IP", "203.0.113.99")
+	req3.Header.Set("X-Forwarded-For", "203.0.113.99")
+	if got := httpClientKey(req3); got != "198.51.100.50" {
+		t.Fatalf("non-loopback spoofed header = %q, want 198.51.100.50", got)
+	}
+}
+
+func TestRedactGeoURL(t *testing.T) {
+	raw := "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-City&license_key=SUPERSECRET&suffix=tar.gz"
+	got := redactGeoURL(raw)
+	if strings.Contains(got, "SUPERSECRET") {
+		t.Fatalf("redactGeoURL leaked secret: %q", got)
+	}
+	if !strings.HasPrefix(got, "https://download.maxmind.com/app/geoip_download") {
+		t.Fatalf("unexpected redacted URL: %q", got)
+	}
+}

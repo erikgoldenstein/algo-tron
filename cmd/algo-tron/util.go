@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -145,6 +146,38 @@ func canonicalIPString(ip string) string {
 		return ip
 	}
 	return addr.Unmap().String()
+}
+
+// httpClientKey extracts the client IP for per-client rate limiting. Forwarded
+// headers (X-Real-IP, then the rightmost valid X-Forwarded-For entry) are
+// honored only when the immediate TCP peer is loopback (e.g. local nginx),
+// preventing external callers from spoofing rate-limit keys.
+func httpClientKey(r *http.Request) string {
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		peer = host
+	}
+	peer = canonicalIPString(peer)
+	if isLocalhost(peer) {
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if addr, err := netip.ParseAddr(xri); err == nil {
+				return addr.Unmap().String()
+			}
+		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if addr, err := netip.ParseAddr(candidate); err == nil {
+					return addr.Unmap().String()
+				}
+			}
+		}
+	}
+	if peer != "" {
+		return peer
+	}
+	return "unknown"
 }
 
 func ipFamily(ip string) string {

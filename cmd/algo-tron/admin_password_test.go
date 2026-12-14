@@ -40,12 +40,17 @@ func TestAdminResetUserPasswordPreservesCareers(t *testing.T) {
 	s.store()
 
 	unauthorized := httptest.NewRecorder()
-	s.adminResetUserPasswordHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/admin/users/recoverable/reset-password", nil))
+	s.adminResetUserPasswordHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/admin/users/recoverable/reset-password", nil))
 	if unauthorized.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthorized reset status = %d, want 401", unauthorized.Code)
 	}
 
-	response := adminPasswordRequest(t, s, http.MethodGet, "/api/admin/users/recoverable/reset-password")
+	methodNotAllowed := adminPasswordRequest(t, s, http.MethodGet, "/api/admin/users/recoverable/reset-password")
+	if methodNotAllowed.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET reset status = %d, want 405", methodNotAllowed.Code)
+	}
+
+	response := adminPasswordRequest(t, s, http.MethodPost, "/api/admin/users/recoverable/reset-password")
 	if response.Code != http.StatusOK {
 		t.Fatalf("reset status = %d, want 200: %s", response.Code, response.Body.String())
 	}

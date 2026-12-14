@@ -191,7 +191,7 @@ function confirmAdminResetPassword() {
     button.textContent = 'resetting...';
   }
   return fetch('/api/admin/users/' + encodeURIComponent(username) + '/reset-password', {
-    method: 'GET',
+    method: 'POST',
     credentials: 'same-origin',
   })
     .then((response) => {

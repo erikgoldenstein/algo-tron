@@ -96,8 +96,7 @@ DB_PATH="$DATA_DIR/players.db"
 CF_INI="/root/.secrets/cloudflare.ini"  # saved Cloudflare token (root-only, 600)
 GEO_DIR="$DATA_DIR/geo"                  # GeoLite2 .mmdb files (downloaded license-less)
 METRICS_CREDS_FILE="/root/.secrets/algo-tron-metrics.creds" # "metrics:<plaintext>" (root, 600)
-METRICS_ENV_FILE="/root/.secrets/algo-tron-metrics.env"     # ALGO_TRON_METRICS_CREDS=... for systemd
-METRICS_HTPASSWD="/etc/nginx/algo-tron-metrics.htpasswd"    # bcrypt hash nginx reads
+METRICS_HTPASSWD="/etc/nginx/algo-tron-metrics.htpasswd"    # salted hash nginx reads
 
 # Source to build. Used only when not run from a checkout.
 REPO_SLUG="${REPO_SLUG:-erikgoldenstein/algo-tron}"
@@ -517,10 +516,6 @@ setup_metrics_creds() {
   METRICS_CREDS="$(cat "$METRICS_CREDS_FILE")"
   local user="${METRICS_CREDS%%:*}" pass="${METRICS_CREDS#*:}"
 
-  # Env file consumed by the algo-tron systemd unit so the app can echo the
-  # creds into journald on startup (auth itself is enforced by nginx).
-  ( umask 077; printf 'ALGO_TRON_METRICS_CREDS=%s\n' "$METRICS_CREDS" > "$METRICS_ENV_FILE" )
-
   # Use openssl (already pulled in by certbot/nginx) to write the salted apr1
   # hash nginx's auth_basic expects, avoiding an apache2-utils/httpd-tools
   # dependency just for `htpasswd`.
@@ -628,6 +623,7 @@ $metrics_block
     proxy_set_header Host \$host;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
     proxy_hide_header X-Powered-By;
     proxy_hide_header Server;
   }
@@ -661,13 +657,11 @@ EOF
 install_service() {
   log "Installing systemd service"
   # When metrics is enabled the app binds a localhost-only /metrics listener
-  # (nginx enforces auth) and reads the credentials from an EnvironmentFile so
-  # they can be echoed into journald on startup without leaking via `ps`.
-  local metrics_flag="" env_line=""
+  # (nginx enforces auth). Keep plaintext credentials isolated to root.
+  local metrics_flag=""
   if [ "$SETUP_METRICS" = 1 ]; then
     metrics_flag="  -metrics 127.0.0.1:$METRICS_LOCAL_PORT \\
 "
-    env_line="EnvironmentFile=$METRICS_ENV_FILE"
   fi
   cat > /etc/systemd/system/algo-tron.service <<EOF
 [Unit]
@@ -678,7 +672,6 @@ Wants=network-online.target
 [Service]
 User=$APP_USER
 Group=$APP_USER
-$env_line
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
@@ -892,7 +885,7 @@ summary() {
   if [ "$SETUP_METRICS" = 1 ]; then
     echo "  Metrics:    https://$PUBLIC_VIEW/metrics  (basic auth)"
     echo "    creds:    $METRICS_CREDS"
-    echo "    saved at: $METRICS_CREDS_FILE  (also in journalctl -u algo-tron)"
+    echo "    saved at: $METRICS_CREDS_FILE  (root-only)"
   fi
   echo "  Logs:       journalctl -u algo-tron -f"
 }

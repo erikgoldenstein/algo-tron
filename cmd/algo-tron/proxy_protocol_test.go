@@ -19,6 +19,7 @@ func TestReadProxyProtocolIP(t *testing.T) {
 		{"invalid source IP", "PROXY TCP4 notanip 5.6.7.8 100 200\r\n", "", true},
 		{"too few fields", "PROXY TCP4 1.2.3.4\r\n", "", true},
 		{"not a PROXY header", "GET / HTTP/1.1\r\n", "", true},
+		{"oversized line without newline", "PROXY TCP4 " + strings.Repeat("1", maxProxyProtocolLine), "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

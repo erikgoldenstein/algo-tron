@@ -27,7 +27,7 @@ Responses describe lobbies with `name`, `passwordRequired`, `maxPlayersPerBoard`
 
 With a valid short-lived admin cookie, the viewer can reset an account's
 password from its scoreboard hover card:
-`GET /api/admin/users/<username>/reset-password`. The browser sends the
+`POST /api/admin/users/<username>/reset-password`. The browser sends the
 existing HttpOnly admin cookie automatically, and the backend validates that
 cookie before allowing the reset.
 The response is not cacheable and contains the generated 24-character

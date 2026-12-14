@@ -111,13 +111,30 @@ func ensureGeoDB(db, envURL, path string) {
 	}
 	if strings.HasSuffix(strings.Split(url, "?")[0], ".mmdb") {
 		if err := downloadDirectMMDB(url, path); err != nil {
-			slog.Warn("geo direct download failed", "db", db, "url", url, "err", err)
+			slog.Warn("geo direct download failed", "db", db, "url", redactGeoURL(url), "err", err)
 		}
 		return
 	}
 	if err := downloadTarMMDB(url, path); err != nil {
-		slog.Warn("geo archive download failed", "db", db, "url", url, "err", err)
+		slog.Warn("geo archive download failed", "db", db, "url", redactGeoURL(url), "err", err)
 	}
+}
+
+// redactGeoURL strips credentials and query parameters (such as MaxMind's
+// license_key) before logging a download URL.
+func redactGeoURL(raw string) string {
+	parsed, err := neturl.Parse(raw)
+	if err != nil {
+		if base, _, ok := strings.Cut(raw, "?"); ok {
+			return base
+		}
+		return "<invalid-url>"
+	}
+	parsed.User = nil
+	if parsed.RawQuery != "" {
+		parsed.RawQuery = "redacted"
+	}
+	return parsed.String()
 }
 
 func downloadDirectMMDB(url, path string) error {

@@ -59,6 +59,10 @@ func (s *Server) handleConn(conn net.Conn, proxyProtocol bool) {
 		}
 		if proxyIP != "" {
 			ip = canonicalIPString(proxyIP)
+		} else {
+			// PROXY UNKNOWN must not inherit the local proxy's loopback
+			// address and bypass maxConnections or reserved-name checks.
+			ip = "unknown"
 		}
 	}
 

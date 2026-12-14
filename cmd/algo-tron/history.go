@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -157,18 +156,10 @@ func historyError(w http.ResponseWriter, status int, err error) {
 	http.Error(w, err.Error(), status)
 }
 
-// historyClientKey uses the socket peer address. It deliberately does not
-// trust forwarded headers, since this endpoint is public and those headers
-// are client-controlled unless a trusted proxy strips and replaces them.
+// historyClientKey extracts the client IP for rate limiting, honoring
+// reverse-proxy headers only when the immediate peer is loopback.
 func historyClientKey(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	if r.RemoteAddr != "" {
-		return r.RemoteAddr
-	}
-	return "unknown"
+	return httpClientKey(r)
 }
 
 // allowHistoryRequest is a small per-client token bucket. A client may burst
