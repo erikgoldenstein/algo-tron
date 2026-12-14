@@ -112,13 +112,40 @@ jobs:
           PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
         run: |
           ssh -i ~/.ssh/prod_key "$PROD_SSH_USER@$PROD_HOST" '
-            set -e
-            sudo install -d -o tron -g tron -m 0755 /opt/algo-tron
+            set -euo pipefail
+            stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+            sudo install -d -o tron -g tron -m 0755 /opt/algo-tron /opt/algo-tron/releases
+            if sudo test -f /var/lib/algo-tron/players.db && command -v sqlite3 >/dev/null 2>&1; then
+              sudo install -d -m 0700 /var/backups/algo-tron
+              work="$(mktemp -d)"
+              trap "rm -rf \"$work\"" EXIT
+              sudo sh -c "printf \".timeout 5000\n.backup $work/players.db\n\" | sqlite3 /var/lib/algo-tron/players.db"
+              test "$(sqlite3 "$work/players.db" "PRAGMA integrity_check;")" = "ok"
+              for name in secret admin-password; do
+                if sudo test -f "/var/lib/algo-tron/$name"; then
+                  sudo cp -p "/var/lib/algo-tron/$name" "$work/$name"
+                fi
+              done
+              partial="/var/backups/algo-tron/.algo-tron-${stamp}.tar.gz.partial"
+              final="/var/backups/algo-tron/algo-tron-${stamp}.tar.gz"
+              sudo tar -czf "$partial" -C "$work" .
+              sudo chmod 0600 "$partial"
+              sudo mv -f "$partial" "$final"
+              sudo find /var/backups/algo-tron -maxdepth 1 -type f \( -name "algo-tron-*.tar.gz" -o -name ".algo-tron-*.tar.gz" \) -printf "%T@ %p\n" 2>/dev/null \
+                | sort -n | head -n -20 | cut -d" " -f2- | xargs -r sudo rm -f --
+            fi
+            if sudo test -x /opt/algo-tron/algo-tron; then
+              sudo cp -p /opt/algo-tron/algo-tron "/opt/algo-tron/releases/algo-tron-release-${stamp}.bin"
+              sudo find /opt/algo-tron/releases -maxdepth 1 -type f -name "algo-tron-release-*.bin" -printf "%T@ %p\n" 2>/dev/null \
+                | sort -n | head -n -5 | cut -d" " -f2- | xargs -r sudo rm -f --
+            fi
             sudo install -o tron -g tron -m 0755 /tmp/algo-tron-${{ github.sha }} /opt/algo-tron/algo-tron
+            printf "commit=%s\ndeployed_at=%s\n" "${{ github.sha }}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | sudo tee /opt/algo-tron/release >/dev/null
+            sudo chown tron:tron /opt/algo-tron/release
             sudo systemctl restart algo-tron
             sudo systemctl is-active --quiet algo-tron
             sudo systemctl status algo-tron --no-pager
-            curl -fsS --retry 10 --retry-delay 1 http://127.0.0.1:3000/ >/dev/null
+            curl -fsS --retry 10 --retry-delay 1 http://127.0.0.1:3000/healthz >/dev/null
             rm -f /tmp/algo-tron-${{ github.sha }}
           '
 

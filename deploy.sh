@@ -407,10 +407,11 @@ backup_state() {
   [ "$SETUP_BACKUP" = 1 ] || { log "Skipping data backup (--no-backup)"; return 0; }
   [ -f "$DB_PATH" ] || { log "No existing player database to back up"; return 0; }
   install -d -m 700 "$BACKUP_DIR"
-  local work partial final
+  local work stamp partial final
   work="$(mktemp -d)"
-  partial="$BACKUP_DIR/.algo-tron-$(date -u +%Y%m%dT%H%M%SZ)-$$.tar.gz.partial"
-  final="${partial%.partial}"
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  partial="$BACKUP_DIR/.algo-tron-$stamp.tar.gz.partial"
+  final="$BACKUP_DIR/algo-tron-$stamp.tar.gz"
   if ! printf '.timeout 5000\n.backup %s\n' "$work/players.db" | sqlite3 "$DB_PATH"; then
     rm -rf "$work" "$partial"
     err "could not create a consistent SQLite backup; deployment stopped"
@@ -440,7 +441,7 @@ backup_state() {
 prune_backups() {
   local files=() file
   while IFS= read -r file; do files+=("$file"); done < <(
-    find "$BACKUP_DIR" -maxdepth 1 -type f -name 'algo-tron-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-
+    find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'algo-tron-*.tar.gz' -o -name '.algo-tron-*.tar.gz' \) -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-
   )
   while [ "${#files[@]}" -gt "$BACKUP_KEEP" ]; do
     rm -f -- "${files[0]}"
