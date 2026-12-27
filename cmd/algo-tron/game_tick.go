@@ -17,6 +17,17 @@ import (
 // effects (re-queueing the dead, lose/win packets, viewer fanout, game
 // end). The locks are never held together here, and neither phase performs
 // blocking I/O.
+func tickRateForElapsed(elapsed time.Duration) int {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	rate := baseTickrate + int(elapsed.Seconds())/tickIncreaseSeconds
+	if rate > maxTickrate {
+		return maxTickrate
+	}
+	return rate
+}
+
 func (g *Game) run() {
 	s := g.server
 	ctx := s.context()
@@ -32,7 +43,7 @@ func (g *Game) run() {
 		if ctx.Err() != nil {
 			return
 		}
-		rate := baseTickrate + int(time.Since(g.startTime).Seconds())/tickIncreaseSeconds
+		rate := tickRateForElapsed(time.Since(g.startTime))
 		interval := time.Second / time.Duration(rate)
 		g.tickNs.Store(int64(interval))
 		next = next.Add(interval)

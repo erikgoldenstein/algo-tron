@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"time"
 )
@@ -41,9 +42,127 @@ func (s *Server) statsLoop(ctx context.Context) {
 	}
 }
 
+// boardDimension returns an even-sided square dimension keeping cells/player
+// roughly constant (~targetCellsPerPlayer) across player counts while
+// preserving toroidal checkerboard parity (W = H = 2k).
+func boardDimension(players int) int {
+	if players <= 0 {
+		return 0
+	}
+	dim := 2 * int(math.Round(math.Sqrt(float64(players*targetCellsPerPlayer))/2))
+	if dim < minBoardDim {
+		return minBoardDim
+	}
+	return dim
+}
+
+func toroidalManhattan(a, b Vec2, w, h int) int {
+	dx := a.X - b.X
+	if dx < 0 {
+		dx = -dx
+	}
+	if w-dx < dx {
+		dx = w - dx
+	}
+	dy := a.Y - b.Y
+	if dy < 0 {
+		dy = -dy
+	}
+	if h-dy < dy {
+		dy = h - dy
+	}
+	return dx + dy
+}
+
+// sampleSpawns places n players on a w×h toroidal board with exact checkerboard
+// parity balance (floor(n/2) even, ceil(n/2) odd) and pairwise toroidal
+// Manhattan distance >= max(4, floor(sqrt(w*h/n)/2)).
+func sampleSpawns(n, w, h int) []Vec2 {
+	if n <= 0 || w <= 0 || h <= 0 {
+		return nil
+	}
+	dMin := int(math.Sqrt(float64(w*h)/float64(n))) / 2
+	if dMin < 4 {
+		dMin = 4
+	}
+	targetEven := n / 2
+	parities := make([]int, n)
+	for i := targetEven; i < n; i++ {
+		parities[i] = 1
+	}
+
+	spawns := make([]Vec2, 0, n)
+	for {
+		for attempt := 0; attempt < 2000; attempt++ {
+			spawns = spawns[:0]
+			rand.Shuffle(len(parities), func(i, j int) { parities[i], parities[j] = parities[j], parities[i] })
+			ok := true
+			for _, wantParity := range parities {
+				placed := false
+				for tries := 0; tries < 500; tries++ {
+					cand := Vec2{X: rand.IntN(w), Y: rand.IntN(h)}
+					if (cand.X+cand.Y)&1 != wantParity {
+						continue
+					}
+					farEnough := true
+					for _, prev := range spawns {
+						if toroidalManhattan(cand, prev, w, h) < dMin {
+							farEnough = false
+							break
+						}
+					}
+					if farEnough {
+						spawns = append(spawns, cand)
+						placed = true
+						break
+					}
+				}
+				if !placed {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return spawns
+			}
+		}
+		if dMin <= 2 {
+			// Fallback for extraordinarily cramped boards: distinct cells
+			// with parity balance when space permits.
+			var evenCells, oddCells []Vec2
+			for y := 0; y < h; y++ {
+				for x := 0; x < w; x++ {
+					p := Vec2{X: x, Y: y}
+					if (x+y)&1 == 0 {
+						evenCells = append(evenCells, p)
+					} else {
+						oddCells = append(oddCells, p)
+					}
+				}
+			}
+			rand.Shuffle(len(evenCells), func(i, j int) { evenCells[i], evenCells[j] = evenCells[j], evenCells[i] })
+			rand.Shuffle(len(oddCells), func(i, j int) { oddCells[i], oddCells[j] = oddCells[j], oddCells[i] })
+			spawns = spawns[:0]
+			for i := 0; i < targetEven && i < len(evenCells); i++ {
+				spawns = append(spawns, evenCells[i])
+			}
+			for i := 0; len(spawns) < n && i < len(oddCells); i++ {
+				spawns = append(spawns, oddCells[i])
+			}
+			for i := targetEven; len(spawns) < n && i < len(evenCells); i++ {
+				spawns = append(spawns, evenCells[i])
+			}
+			rand.Shuffle(len(spawns), func(i, j int) { spawns[i], spawns[j] = spawns[j], spawns[i] })
+			return spawns
+		}
+		dMin--
+	}
+}
+
 func newGame(s *Server, players []*Player) *Game {
 	rand.Shuffle(len(players), func(i, j int) { players[i], players[j] = players[j], players[i] })
-	g := &Game{server: s, id: randID(), lobby: defaultLobbyName, width: len(players) * 2, height: len(players) * 2, startTime: time.Now(), deathTick: map[*Seat]int{}}
+	dim := boardDimension(len(players))
+	g := &Game{server: s, id: randID(), lobby: defaultLobbyName, width: dim, height: dim, startTime: time.Now(), deathTick: map[*Seat]int{}}
 	g.fields = make([][]int, g.width)
 	for x := range g.fields {
 		g.fields[x] = make([]int, g.height)
@@ -51,11 +170,13 @@ func newGame(s *Server, players []*Player) *Game {
 			g.fields[x][y] = -1
 		}
 	}
+	spawns := sampleSpawns(len(players), g.width, g.height)
 	for i, p := range players {
-		st := newSeat(g, p, i, i*2, i*2)
+		sp := spawns[i]
+		st := newSeat(g, p, i, sp.X, sp.Y)
 		g.seats = append(g.seats, st)
 		p.seat.Store(st)
-		g.fields[i*2][i*2] = i
+		g.fields[sp.X][sp.Y] = i
 	}
 	return g
 }

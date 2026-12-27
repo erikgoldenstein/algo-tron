@@ -5,9 +5,9 @@ Playing rules are defined here. [Matchmaking](matchmaking.md) decides who shares
 ## Board
 
 - Several boards can run in parallel; population limits and lobby policies are defined in [matchmaking](matchmaking.md#hard-constraints).
-- Width and height are both `2 * players on the board` (for example, 48×48 for 24 players).
+- Width and height are equal even integers (`W = H = 2k`, preserving toroidal checkerboard parity), sized to keep roughly constant density (`targetCellsPerPlayer = 78`, minimum `8×8` — for example `18×18` for 4 players, `24×24` for 8, `36×36` for 16, `44×44` for 24).
 - Coordinates wrap (toroidal): moving off any edge re-enters the opposite edge.
-- Spawn for seat `i` (0-indexed after random shuffle) is `(2i, 2i)`. No two spawns collide.
+- Spawns are randomly sampled with exact checkerboard parity balance (`floor(N/2)` even squares, `ceil(N/2)` odd squares) and pairwise toroidal Manhattan distance at least `max(4, floor(sqrt(W*H/N)/2))`. No two spawns collide.
 - `fields[x][y]` stores the seat id that owns the cell, or `-1` for empty. The owner's trail (`Seat.trail`) is the authoritative record; `fields` is the per-cell index used by collision resolution.
 
 ## Tick rate
@@ -15,10 +15,11 @@ Playing rules are defined here. [Matchmaking](matchmaking.md) decides who shares
 | Constant              | Value | Meaning                                          |
 |-----------------------|-------|--------------------------------------------------|
 | `baseTickrate`        | 1     | Ticks/second at game start.                      |
+| `maxTickrate`         | 10    | Upper cap on ticks/second (100 ms/tick floor).   |
 | `tickIncreaseSeconds` | 10    | Add +1 tick/sec for every 10s of game time.      |
 | `firstTickGrace`      | 1s    | Extra time before a game's first tick.           |
 
-So a game at second 30 runs at 4 tps; at second 90 it runs at 10 tps. The interval is recomputed at the top of every `Game.run` iteration and stored in that game's `tickNs` atomic; the per-packet throttle uses the player's own board's interval. The first tick fires one interval *plus* `firstTickGrace` after the start frame, so a bot with a slow first move (model warm-up, cold caches) isn't immediately processed as a missing move.
+So a game at second 30 runs at 4 tps; at second 90 it reaches and holds at 10 tps. The interval is recomputed at the top of every `Game.run` iteration and stored in that game's `tickNs` atomic; the per-packet throttle uses the player's own board's interval. The first tick fires one interval *plus* `firstTickGrace` after the start frame, so a bot with a slow first move (model warm-up, cold caches) isn't immediately processed as a missing move.
 
 ## Move resolution (one tick)
 

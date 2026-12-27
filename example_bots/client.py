@@ -76,7 +76,7 @@ class Client:
 
         # --- Game state. All of this is filled in by `_handle_packet`. ---
 
-        # Board dimensions. Both width and height equal 2 * number_of_players.
+        # Board dimensions, sent dynamically in the `game` packet.
         self.width = 0
         self.height = 0
 

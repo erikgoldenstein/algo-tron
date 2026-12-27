@@ -74,7 +74,7 @@ def make_decide():
                 interval = min(observed, 0.7 * interval + 0.3 * observed)
         last_tick = c.tick_received
         elapsed = max(0.0, c.tick_received - c.game_started)
-        scheduled_interval = 1.0 / (1 + int(elapsed / 10))
+        scheduled_interval = 1.0 / min(10, 1 + int(elapsed / 10))
         # Keep half the interval for transport and scheduling. Start the budget
         # at receipt, including board preparation in the elapsed time.
         deadline = c.tick_received + 0.5 * min(interval, scheduled_interval)
