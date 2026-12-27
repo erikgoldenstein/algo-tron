@@ -286,12 +286,37 @@ func TestPatchScoreEloMatchesOwnEntry(t *testing.T) {
 	p.ScoreHistory = append(p.ScoreHistory, Score{Type: 0, Time: st.scoreTime + 5})
 
 	p.Elo = 990
-	st.patchScoreRatingLocked()
+	surv := 0.75
+	st.patchScoreRatingLocked(&surv)
 
 	if p.ScoreHistory[0].Elo != 990 {
 		t.Errorf("entry 0 Elo = %v, want 990", p.ScoreHistory[0].Elo)
 	}
-	if p.ScoreHistory[1].Elo != 0 {
-		t.Errorf("entry 1 Elo = %v, must stay untouched", p.ScoreHistory[1].Elo)
+	if p.ScoreHistory[0].Survival == nil || *p.ScoreHistory[0].Survival != 0.75 {
+		t.Errorf("entry 0 Survival = %v, want 0.75", p.ScoreHistory[0].Survival)
+	}
+	if p.ScoreHistory[1].Elo != 0 || p.ScoreHistory[1].Survival != nil {
+		t.Errorf("entry 1 Elo=%v Survival=%v, must stay untouched", p.ScoreHistory[1].Elo, p.ScoreHistory[1].Survival)
+	}
+}
+
+func TestAvgSurvivalIgnoresNilAndPreservesZero(t *testing.T) {
+	p, _ := testPlayer("alice")
+	now := time.Now().UnixMilli()
+	if got := p.avgSurvival(); got != nil {
+		t.Fatalf("empty history avgSurvival = %v, want nil", *got)
+	}
+	p.ScoreHistory = []Score{{Type: 0, Time: now}}
+	if got := p.avgSurvival(); got != nil {
+		t.Fatalf("nil-only history avgSurvival = %v, want nil", *got)
+	}
+	zero, one := 0.0, 1.0
+	p.ScoreHistory = append(p.ScoreHistory, Score{Type: 0, Time: now, Survival: &zero})
+	if got := p.avgSurvival(); got == nil || *got != 0.0 {
+		t.Fatalf("zero-survival avgSurvival = %v, want 0.0", got)
+	}
+	p.ScoreHistory = append(p.ScoreHistory, Score{Type: 1, Time: now, Survival: &one})
+	if got := p.avgSurvival(); got == nil || *got != 0.5 {
+		t.Fatalf("mixed avgSurvival = %v, want 0.5", got)
 	}
 }

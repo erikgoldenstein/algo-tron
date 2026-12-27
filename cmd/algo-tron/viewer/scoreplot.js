@@ -364,10 +364,11 @@ function renderScorePlot() {
   const span = Math.max(1, to - from);
   const values = scorePlotData.series.flatMap((series) => (series.points || []).map((point) => Number(point.value)).filter(Number.isFinite));
   if (!values.length) return;
-  let min = scorePlotData.metric === 'winrate' ? 0 : Math.min(...values);
-  let max = scorePlotData.metric === 'winrate' ? 1 : Math.max(...values);
+  const isPercentMetric = scorePlotData.metric === 'winrate' || scorePlotData.metric === 'survival';
+  let min = isPercentMetric ? 0 : Math.min(...values);
+  let max = isPercentMetric ? 1 : Math.max(...values);
   if (min === max) { min -= 1; max += 1; }
-  else if (scorePlotData.metric !== 'winrate') { const pad = (max - min) * 0.08; min -= pad; max += pad; }
+  else if (!isPercentMetric) { const pad = (max - min) * 0.08; min -= pad; max += pad; }
   const x = (time) => left + ((time - from) / span) * plotWidth;
   const y = (value) => top + (1 - (value - min) / (max - min)) * plotHeight;
   const axisLabel = (time) => span <= 2 * 86400000
@@ -384,7 +385,7 @@ function renderScorePlot() {
     ctx.strokeStyle = grid;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(left, yy + .5); ctx.lineTo(width - right, yy + .5); ctx.stroke();
-    ctx.fillText(scorePlotData.metric === 'winrate' ? (label * 100).toFixed(0) + '%' : label.toFixed(0), left - 6, yy);
+    ctx.fillText(isPercentMetric ? (label * 100).toFixed(0) + '%' : label.toFixed(0), left - 6, yy);
   }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillText(axisLabel(from), left, height - 5);

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ const (
 	historyMetricElo       historyMetric = "elo"
 	historyMetricTrueSkill historyMetric = "trueskill"
 	historyMetricWinRate   historyMetric = "winrate"
+	historyMetricSurvival  historyMetric = "survival"
 )
 
 type historyPoint struct {
@@ -71,18 +73,21 @@ type historyRateState struct {
 }
 
 type historyRow struct {
-	GameID string
-	UUID   string
-	Won    bool
-	Elo    float64
-	TsMu   float64
-	TsSig  float64
-	Ended  int64
+	GameID   string
+	UUID     string
+	Won      bool
+	Elo      float64
+	TsMu     float64
+	TsSig    float64
+	Survival sql.NullFloat64
+	Ended    int64
 }
 
 type historyCareerState struct {
 	elo, tsMu, tsSig float64
 	wins, games      int
+	survSum          float64
+	survGames        int
 	hasElo, hasTS    bool
 }
 
@@ -218,6 +223,8 @@ func parseHistoryMetric(value string) (historyMetric, error) {
 		return historyMetricElo, nil
 	case "winrate", "wr":
 		return historyMetricWinRate, nil
+	case "survival", "surv":
+		return historyMetricSurvival, nil
 	default:
 		return "", fmt.Errorf("invalid metric")
 	}
@@ -522,11 +529,11 @@ func (s *Server) historyPoints(ctx context.Context, user historyUser, metric his
 
 	records := make([]historyRow, 0)
 	for _, uuid := range uuids {
-		rows, err := s.db.QueryContext(ctx, `SELECT game_id, won, elo, ts_mu, ts_sigma, ended_unix_ms
+		rows, err := s.db.QueryContext(ctx, `SELECT game_id, won, elo, ts_mu, ts_sigma, survival, ended_unix_ms
 		FROM game_participants
 		WHERE uuid = ? AND ended_unix_ms >= ? AND ended_unix_ms <= ?
 		UNION ALL
-		SELECT game_id, won, elo, ts_mu, ts_sigma, ended_unix_ms
+		SELECT game_id, won, elo, ts_mu, ts_sigma, survival, ended_unix_ms
 		FROM game_participants_archive
 		WHERE uuid = ? AND ended_unix_ms >= ? AND ended_unix_ms <= ?
 			ORDER BY ended_unix_ms ASC, game_id ASC LIMIT ?`, uuid, from, to, uuid, from, to, maxHistoryRowsPerUser+1)
@@ -537,7 +544,7 @@ func (s *Server) historyPoints(ctx context.Context, user historyUser, metric his
 		for rows.Next() {
 			var row historyRow
 			var won int
-			if err := rows.Scan(&row.GameID, &won, &row.Elo, &row.TsMu, &row.TsSig, &row.Ended); err != nil {
+			if err := rows.Scan(&row.GameID, &won, &row.Elo, &row.TsMu, &row.TsSig, &row.Survival, &row.Ended); err != nil {
 				metricDBErrors.WithLabelValues("history_row").Inc()
 				continue
 			}
@@ -586,6 +593,10 @@ func (s *Server) historyPoints(ctx context.Context, user historyUser, metric his
 			if row.Won {
 				current.wins++
 			}
+			if row.Survival.Valid {
+				current.survSum += row.Survival.Float64
+				current.survGames++
+			}
 			i++
 		}
 
@@ -622,6 +633,11 @@ func bestHistoryPoint(state map[string]*historyCareerState, metric historyMetric
 				continue
 			}
 			point.Value = float64(current.wins) / float64(current.games)
+		case historyMetricSurvival:
+			if current.survGames == 0 {
+				continue
+			}
+			point.Value = current.survSum / float64(current.survGames)
 		}
 		if !found || point.Value > best.Value {
 			best, found = point, true

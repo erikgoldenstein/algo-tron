@@ -72,7 +72,7 @@ func (s *Server) boardEntriesFromPlayers(players []*Player) []ScoreboardEntry {
 		if games > 0 {
 			wr = float64(w) / float64(games)
 		}
-		entries = append(entries, ScoreboardEntry{UUID: ensureUUID(p), Username: p.Username, Version: versionOf(p), Lobby: s.lobbyNameLocked(p), Bio: cloneBio(p.Bio), FirstSeen: firstSeenMillis(p), WinRatio: wr, Wins: w, Losses: l, Elo: p.Elo, TsMu: p.TsMu, TsSigma: p.TsSigma, Online: p.conn != nil})
+		entries = append(entries, ScoreboardEntry{UUID: ensureUUID(p), Username: p.Username, Version: versionOf(p), Lobby: s.lobbyNameLocked(p), Bio: cloneBio(p.Bio), FirstSeen: firstSeenMillis(p), Survival: p.avgSurvival(), WinRatio: wr, Wins: w, Losses: l, Elo: p.Elo, TsMu: p.TsMu, TsSigma: p.TsSigma, Online: p.conn != nil})
 	}
 	return entries
 }
@@ -103,6 +103,13 @@ func sortEntries(entries []ScoreboardEntry, sortBy string) {
 		case "elo":
 			if a.Elo != b.Elo {
 				return a.Elo > b.Elo
+			}
+		case "surv":
+			if (a.Survival != nil) != (b.Survival != nil) {
+				return a.Survival != nil
+			}
+			if a.Survival != nil && *a.Survival != *b.Survival {
+				return *a.Survival > *b.Survival
 			}
 		case "wr":
 			if a.WinRatio != b.WinRatio {

@@ -76,18 +76,20 @@
               <th class="name">name</th>
               <th class="info" aria-hidden="true"></th>
               <th class="sep">|</th>
-              <th class="ts">ts</th>
+              <th class="ts" title="TrueSkill rating (mu ± sigma)">ts</th>
               <th class="sep">|</th>
-              <th class="wr">wr</th>
+              <th class="surv" title="average share of opponents outlasted">surv</th>
               <th class="sep">|</th>
-              <th class="elo">elo</th>
+              <th class="wr" title="1st-place win rate">wr</th>
+              <th class="sep">|</th>
+              <th class="elo" title="pairwise survival Elo">elo</th>
               <th class="sep">|</th>
               <th class="wins">wins</th>
               <th class="sep">|</th>
               <th class="losses">losses</th>
             </tr>
           </thead>
-          <tbody id="scoreboard"><tr class="empty"><td colspan="13" class="empty">nobody scored yet :(</td></tr></tbody>
+          <tbody id="scoreboard"><tr class="empty"><td colspan="15" class="empty">nobody scored yet :(</td></tr></tbody>
         </table>
       </div>
     </section>
@@ -295,6 +297,7 @@
                 <button type="button" class="app-select-btn"><span class="app-select-value">ts</span><span class="app-select-caret"></span></button>
                 <div class="app-select-list" hidden>
                   <button type="button" data-value="ts">ts</button>
+                  <button type="button" data-value="surv">surv</button>
                   <button type="button" data-value="elo">elo</button>
                   <button type="button" data-value="wr">wr</button>
                 </div>
@@ -310,18 +313,20 @@
                   <th class="name">name</th>
                   <th class="info" aria-hidden="true"></th>
                   <th class="sep">|</th>
-                  <th class="ts">ts</th>
+                  <th class="ts" title="TrueSkill rating (mu ± sigma)">ts</th>
                   <th class="sep">|</th>
-                  <th class="wr">wr</th>
+                  <th class="surv" title="average share of opponents outlasted">surv</th>
                   <th class="sep">|</th>
-                  <th class="elo">elo</th>
+                  <th class="wr" title="1st-place win rate">wr</th>
+                  <th class="sep">|</th>
+                  <th class="elo" title="pairwise survival Elo">elo</th>
                   <th class="sep">|</th>
                   <th class="wins">wins</th>
                   <th class="sep">|</th>
                   <th class="losses">losses</th>
                 </tr>
               </thead>
-              <tbody id="scoreboard-modal-rows"><tr><td colspan="13" class="empty">loading...</td></tr></tbody>
+              <tbody id="scoreboard-modal-rows"><tr><td colspan="15" class="empty">loading...</td></tr></tbody>
             </table>
           </div>
           <div id="scoreboard-asof" class="scoreboard-asof"></div>
@@ -347,6 +352,7 @@
                 <span>metric</span>
                 <select id="scoreplot-metric">
                   <option value="trueskill">trueskill</option>
+                  <option value="survival">survival</option>
                   <option value="elo">elo</option>
                   <option value="winrate">winrate</option>
                 </select>

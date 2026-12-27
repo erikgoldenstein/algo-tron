@@ -21,6 +21,7 @@ func (s *Server) endGameLocked(g *Game, alive []*Seat) {
 	}
 	g.updateEloLocked(alive)
 	g.updateTrueSkillLocked(alive)
+	utilities := g.survivalUtilitiesLocked(alive)
 	names := []string{}
 	winnerMessages := []winnerMsg{}
 	for _, st := range alive {
@@ -48,9 +49,14 @@ func (s *Server) endGameLocked(g *Game, alive []*Seat) {
 		} else if reason == "" {
 			reason = deathReasonCollision
 		}
+		var survPtr *float64
+		if u, ok := utilities[st]; ok {
+			val := u
+			survPtr = &val
+		}
 		gameRows = append(gameRows, gameParticipantRecord{
 			gameID: g.id, boardIndex: boardIndex, lobby: g.lobby, uuid: ensureUUID(st.player), username: st.player.Username, version: versionOf(st.player),
-			won: winners[st], deathReason: reason, elo: st.player.Elo, tsMu: st.player.TsMu, tsSigma: st.player.TsSigma, endedUnixMs: endedAt, tickCount: g.tick,
+			won: winners[st], deathReason: reason, elo: st.player.Elo, tsMu: st.player.TsMu, tsSigma: st.player.TsSigma, survival: survPtr, endedUnixMs: endedAt, tickCount: g.tick,
 		})
 	}
 	// Losers recorded their ScoreHistory entry at death with the pre-update
@@ -60,7 +66,12 @@ func (s *Server) endGameLocked(g *Game, alive []*Seat) {
 	// already have been drained by a store, and the rating updates and elo
 	// patches above must reach the next one.
 	for _, st := range g.seats {
-		st.patchScoreRatingLocked()
+		var survPtr *float64
+		if u, ok := utilities[st]; ok {
+			val := u
+			survPtr = &val
+		}
+		st.patchScoreRatingLocked(survPtr)
 		s.markDirtyLocked(st.player)
 	}
 	s.removeGameLocked(g)

@@ -22,11 +22,12 @@ type Vec2 struct {
 }
 
 type Score struct {
-	Type    int     `json:"type"`
-	Time    int64   `json:"time"`
-	Elo     float64 `json:"elo,omitempty"`
-	TsMu    float64 `json:"tsMu,omitempty"`
-	TsSigma float64 `json:"tsSigma,omitempty"`
+	Type     int      `json:"type"`
+	Time     int64    `json:"time"`
+	Elo      float64  `json:"elo,omitempty"`
+	TsMu     float64  `json:"tsMu,omitempty"`
+	TsSigma  float64  `json:"tsSigma,omitempty"`
+	Survival *float64 `json:"survival,omitempty"`
 }
 
 // Player is a bot session/account: identity, ratings, connection. Passwordful
@@ -268,6 +269,7 @@ type ScoreboardEntry struct {
 	ShowVersion bool              `json:"showVersion,omitempty"`
 	Bio         map[string]string `json:"bio,omitempty"`
 	FirstSeen   int64             `json:"firstSeen,omitempty"`
+	Survival    *float64          `json:"survival,omitempty"`
 	WinRatio    float64           `json:"winRatio"`
 	Wins        int               `json:"wins"`
 	Losses      int               `json:"losses"`

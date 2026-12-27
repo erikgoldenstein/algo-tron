@@ -28,6 +28,12 @@ func TestScoreboardHTTPPeriodRequest(t *testing.T) {
 	if response.Period != "daily" || len(response.Entries) != 1 || response.Entries[0].Username != "alice" {
 		t.Fatalf("response = %+v, want daily board with alice", response)
 	}
+	req = httptest.NewRequest(http.MethodGet, "/api/scoreboard?period=daily&sort=surv&limit=25", nil)
+	rec = httptest.NewRecorder()
+	s.scoreboardHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sort=surv status = %d, want %d", rec.Code, http.StatusOK)
+	}
 }
 
 func TestScoreboardHTTPRejectsBadQuery(t *testing.T) {

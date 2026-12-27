@@ -209,7 +209,7 @@ function renderScoreboardModalRows() {
   const rows = page?.entries || [];
   root.innerHTML = rows.length
     ? rows.map((row, i) => scoreRow(row, i, true, 16)).join('')
-    : '<tr><td colspan="13" class="empty">' + (scoreboardFetchKey === key ? 'loading...' : (scoreboardFetchError || 'nobody found')) + '</td></tr>';
+    : '<tr><td colspan="15" class="empty">' + (scoreboardFetchKey === key ? 'loading...' : (scoreboardFetchError || 'nobody found')) + '</td></tr>';
   if (typeof bindScoreFollowTargets === 'function') bindScoreFollowTargets(root);
   const asof = document.getElementById('scoreboard-asof');
   if (asof) asof.textContent = page?.computedAt ? 'as of ' + new Date(page.computedAt).toLocaleString() : '';

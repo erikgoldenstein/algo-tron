@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS players (
   version       TEXT NOT NULL DEFAULT '',
   pw_hash       TEXT NOT NULL,        -- hex(HMAC-SHA256(secret, password))
   elo           REAL NOT NULL DEFAULT 1000,
-  score_history TEXT NOT NULL DEFAULT '[]', -- JSON: [{type:1|0, time: unix_ms, elo?: float, tsMu?: float, tsSigma?: float}, …]
+  score_history TEXT NOT NULL DEFAULT '[]', -- JSON: [{type:1|0, time: unix_ms, elo?: float, tsMu?: float, tsSigma?: float, survival?: float}, …]
   bio            TEXT NOT NULL DEFAULT '{}', -- JSON: {contact?: string, src?: string}
   ts_mu          REAL NOT NULL DEFAULT 0,    -- TrueSkill mean; 0 = uninitialized
   ts_sigma       REAL NOT NULL DEFAULT 0,    -- TrueSkill uncertainty; 0 = uninitialized
@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS game_participants (
   elo           REAL NOT NULL,
   ts_mu         REAL NOT NULL,
   ts_sigma      REAL NOT NULL,
+  survival      REAL,           -- tie-aware survival utility in [0, 1]; NULL for solo or legacy rows
   ended_unix_ms INTEGER NOT NULL,
   tick_count    INTEGER NOT NULL DEFAULT 0 -- total ticks the game lasted
 );
@@ -109,7 +110,7 @@ The DB runs in WAL mode with a 5s busy timeout (set best-effort on every open).
 
 - `pw_hash` is hex-encoded HMAC-SHA256 of the password with `secret` as key.
 - `elo` defaults to 1000 for new players; rows with `elo == 0` from legacy data are upgraded to 1000 on load.
-- `score_history` is a JSON array of `Score` records. `type` is `1` for wins, `0` for losses. `elo`, `tsMu`, and `tsSigma` are the player's ratings after that game; all three are `omitempty` for backward compatibility, so records written before a given metric existed lack the field and parse as `0`. The [live chart](viewer-protocol.md#chart-data) handles missing snapshots. Normal score-window trimming happens in memory; a separate retention sweep permanently removes records older than 14 months from disk.
+- `score_history` is a JSON array of `Score` records. `type` is `1` for wins, `0` for losses. `elo`, `tsMu`, `tsSigma`, and `survival` are the player's ratings and tie-aware survival utility after that game; all four are `omitempty` for backward compatibility, so records written before a given metric existed lack the field (`survival` stays `null` on legacy or solo games). The [live chart](viewer-protocol.md#chart-data) handles missing snapshots. Normal score-window trimming happens in memory; a separate retention sweep permanently removes records older than 14 months from disk.
 - `ts_mu` / `ts_sigma` are added by idempotent `ALTER TABLE` on open so existing databases pick up the columns. A row with `ts_sigma == 0` is treated as "no rating yet" and gets initialized to `(tsMu0, tsSigma0)` on load (see [ratings](ratings.md#trueskill)).
 - `uuid` is the stable identity for persistence rows. `first_seen_unix` records when that career/UUID was first created; `last_seen_unix` records the most recent join or disconnect. Usernames remain the login/display lookup; account recovery/re-registration gives the username/version a new UUID and first-seen timestamp (see [retention](#retention)). Existing databases without first-seen data are backfilled from their last-seen timestamp, the earliest timestamp available.
 - `version` distinguishes independent careers under one username; the default version is the empty string, while legacy `v1` rows are normalized to that default. The composite `(username, version)` key allows multiple versions to be online concurrently.

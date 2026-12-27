@@ -44,7 +44,7 @@ func (s *Server) scoreboardHTTP(w http.ResponseWriter, r *http.Request) {
 		scoreboardHTTPError(w, "invalid period")
 		return
 	}
-	if q.Sort != "ts" && q.Sort != "elo" && q.Sort != "wr" {
+	if q.Sort != "ts" && q.Sort != "elo" && q.Sort != "wr" && q.Sort != "surv" {
 		scoreboardHTTPError(w, "invalid sort")
 		return
 	}

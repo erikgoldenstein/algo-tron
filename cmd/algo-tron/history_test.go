@@ -21,23 +21,24 @@ func TestHistoryAPI(t *testing.T) {
 		elo    float64
 		tsMu   float64
 		tsSig  float64
+		surv   any
 		ended  int64
 	}{
-		{"g1", 1, 1000, 300, 20, now - 3000},
-		{"g2", 0, 1010, 301, 21, now - 2000},
-		{"g3", 1, 1025, 302, 22, now - 1000},
+		{"g1", 1, 1000, 300, 20, 1.0, now - 3000},
+		{"g2", 0, 1010, 301, 21, 0.5, now - 2000},
+		{"g3", 1, 1025, 302, 22, 0.75, now - 1000},
 	}
 	for _, row := range rows {
 		if _, err := s.db.Exec(`INSERT INTO game_participants
-			(game_id, board_index, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms)
-			VALUES (?, 1, 'alice-uuid', 'alice', 'v1', ?, '', ?, ?, ?, ?)`,
-			row.gameID, row.won, row.elo, row.tsMu, row.tsSig, row.ended); err != nil {
+			(game_id, board_index, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms)
+			VALUES (?, 1, 'alice-uuid', 'alice', 'v1', ?, '', ?, ?, ?, ?, ?)`,
+			row.gameID, row.won, row.elo, row.tsMu, row.tsSig, row.surv, row.ended); err != nil {
 			t.Fatalf("insert %s: %v", row.gameID, err)
 		}
 	}
 	if _, err := s.db.Exec(`INSERT INTO game_participants_archive
-		(game_id, board_index, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms)
-		VALUES ('g0', 1, 'alice-uuid', 'alice', 'v1', 0, '', 990, 299, 19, ?)`, now-4000); err != nil {
+		(game_id, board_index, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms)
+		VALUES ('g0', 1, 'alice-uuid', 'alice', 'v1', 0, '', 990, 299, 19, NULL, ?)`, now-4000); err != nil {
 		t.Fatalf("insert archived row: %v", err)
 	}
 
@@ -50,6 +51,7 @@ func TestHistoryAPI(t *testing.T) {
 		{"elo", "elo", []float64{990, 1000, 1010, 1025}},
 		{"trueskill", "trueskill", []float64{299, 300, 301, 302}},
 		{"winrate", "winrate", []float64{0, 0.5, 1.0 / 3.0, 0.5}},
+		{"survival", "survival", []float64{1.0, 0.75, 0.75}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

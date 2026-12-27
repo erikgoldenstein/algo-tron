@@ -112,7 +112,7 @@ func (s *Server) viewWS(w http.ResponseWriter, r *http.Request) {
 			if q.Period != "all" && q.Period != "daily" && q.Period != "monthly" && q.Period != "halfyear" {
 				q.Period = "online"
 			}
-			if q.Sort != "elo" && q.Sort != "wr" {
+			if q.Sort != "elo" && q.Sort != "wr" && q.Sort != "surv" {
 				q.Sort = "ts"
 			}
 			if q.Lobby != "" && validateLobbyName(q.Lobby) != "" {

@@ -190,3 +190,43 @@ func TestTrueSkillSoloHumanNoTauDrift(t *testing.T) {
 		t.Fatalf("solo human vs bots rating drifted: elo=%v mu=%v sigma=%v", human.Elo, human.TsMu, human.TsSigma)
 	}
 }
+
+func TestSurvivalUtilitiesLocked(t *testing.T) {
+	// 4 humans + 1 internal bot: winner=1.0, two tied middle=0.5, earliest=0.0.
+	// Sum across the 4 humans must equal N/2 = 2.0, and the bot must be excluded.
+	w := &Player{Username: "w"}
+	m1 := &Player{Username: "m1"}
+	m2 := &Player{Username: "m2"}
+	e := &Player{Username: "e"}
+	bot := &Player{Username: "alice", InternalBot: true}
+	g := bareGame(nil, w, m1, m2, e, bot)
+	g.deathTick = map[*Seat]int{
+		m1.seat.Load():  50,
+		m2.seat.Load():  50,
+		e.seat.Load():   10,
+		bot.seat.Load(): 5,
+	}
+
+	u := g.survivalUtilitiesLocked([]*Seat{w.seat.Load()})
+	if len(u) != 4 {
+		t.Fatalf("len(utilities) = %d, want 4 humans only", len(u))
+	}
+	if _, ok := u[bot.seat.Load()]; ok {
+		t.Error("internal bot must not receive survival utility")
+	}
+	if math.Abs(u[w.seat.Load()]-1.0) > 1e-12 ||
+		math.Abs(u[m1.seat.Load()]-0.5) > 1e-12 ||
+		math.Abs(u[m2.seat.Load()]-0.5) > 1e-12 ||
+		math.Abs(u[e.seat.Load()]-0.0) > 1e-12 {
+		t.Fatalf("utilities = w:%v m1:%v m2:%v e:%v, want 1/0.5/0.5/0",
+			u[w.seat.Load()], u[m1.seat.Load()], u[m2.seat.Load()], u[e.seat.Load()])
+	}
+
+	// Solo human + bot: no human opponents → empty map.
+	solo := &Player{Username: "solo"}
+	bot2 := &Player{Username: "bob", InternalBot: true}
+	gSolo := bareGame(nil, solo, bot2)
+	if got := gSolo.survivalUtilitiesLocked([]*Seat{solo.seat.Load()}); len(got) != 0 {
+		t.Fatalf("solo human utilities = %v, want empty", got)
+	}
+}

@@ -72,13 +72,17 @@ func (st *Seat) loseLocked() { st.scoreTime = st.player.recordScoreLocked(st.gam
 // same millisecond would patch the later one; harmless, the values are
 // near-identical. A bot's scoreTime is 0 (see recordScoreLocked) so the
 // scan finds nothing; no-op for bots.
-func (st *Seat) patchScoreRatingLocked() {
+func (st *Seat) patchScoreRatingLocked(survival *float64) {
 	h := st.player.ScoreHistory
 	for i := len(h) - 1; i >= 0; i-- {
 		if h[i].Time == st.scoreTime {
 			h[i].Elo = st.player.Elo
 			h[i].TsMu = st.player.TsMu
 			h[i].TsSigma = st.player.TsSigma
+			if survival != nil {
+				u := *survival
+				h[i].Survival = &u
+			}
 			return
 		}
 	}
@@ -116,6 +120,25 @@ func (p *Player) winsLosses() (int, int) {
 		}
 	}
 	return w, l
+}
+
+// avgSurvival returns the player's mean survival utility in [0, 1] over games
+// inside the rolling score window that recorded one, or nil if none exist.
+func (p *Player) avgSurvival() *float64 {
+	p.trimScores()
+	var sum float64
+	count := 0
+	for _, s := range p.ScoreHistory {
+		if s.Survival != nil {
+			sum += *s.Survival
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	avg := sum / float64(count)
+	return &avg
 }
 
 func (p *Player) passwordResetAllowed(now time.Time) bool {

@@ -177,6 +177,7 @@ func openDB(path string) (*sql.DB, error) {
 		elo           REAL NOT NULL,
 		ts_mu         REAL NOT NULL,
 		ts_sigma      REAL NOT NULL,
+		survival      REAL,
 		ended_unix_ms INTEGER NOT NULL
 	)`)
 	if err != nil {
@@ -192,6 +193,10 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "game_participants", "lobby", "TEXT NOT NULL DEFAULT 'default'"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "game_participants", "survival", "REAL"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -220,6 +225,7 @@ func openDB(path string) (*sql.DB, error) {
 		elo           REAL NOT NULL,
 		ts_mu         REAL NOT NULL,
 		ts_sigma      REAL NOT NULL,
+		survival      REAL,
 		ended_unix_ms INTEGER NOT NULL
 	)`)
 	if err != nil {
@@ -235,6 +241,10 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := ensureColumn(db, "game_participants_archive", "lobby", "TEXT NOT NULL DEFAULT 'default'"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "game_participants_archive", "survival", "REAL"); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -676,8 +686,8 @@ func archiveOldGameParticipants(db *sql.DB, cutoffUnixMs int64) {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO game_participants_archive
-		(game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms, tick_count)
-		SELECT game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms, tick_count
+		(game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms, tick_count)
+		SELECT game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms, tick_count
 		FROM game_participants WHERE ended_unix_ms < ?`, cutoffUnixMs); err != nil {
 		metricDBErrors.WithLabelValues("ledger_archive").Inc()
 		slog.Error("db ledger archive copy", "err", err)
@@ -1018,6 +1028,7 @@ type gameParticipantRecord struct {
 	elo         float64
 	tsMu        float64
 	tsSigma     float64
+	survival    *float64
 	endedUnixMs int64
 	tickCount   int
 }
@@ -1033,8 +1044,8 @@ func recordGameRows(db *sql.DB, rows []gameParticipantRecord) bool {
 		return false
 	}
 	defer tx.Rollback()
-	part, err := tx.Prepare(`INSERT INTO game_participants (game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms, tick_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	part, err := tx.Prepare(`INSERT INTO game_participants (game_id, board_index, lobby, uuid, username, version, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms, tick_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		metricDBErrors.WithLabelValues("game_rows_prepare").Inc()
 		slog.Error("db game rows prepare", "err", err)
@@ -1051,7 +1062,11 @@ func recordGameRows(db *sql.DB, rows []gameParticipantRecord) bool {
 		if lobby == "" {
 			lobby = defaultLobbyName
 		}
-		if _, err := part.Exec(r.gameID, r.boardIndex, lobby, r.uuid, r.username, version, won, r.deathReason, r.elo, r.tsMu, r.tsSigma, r.endedUnixMs, r.tickCount); err != nil {
+		var surv any
+		if r.survival != nil {
+			surv = *r.survival
+		}
+		if _, err := part.Exec(r.gameID, r.boardIndex, lobby, r.uuid, r.username, version, won, r.deathReason, r.elo, r.tsMu, r.tsSigma, surv, r.endedUnixMs, r.tickCount); err != nil {
 			metricDBErrors.WithLabelValues("game_participant").Inc()
 			slog.Error("db game participant", "uuid", r.uuid, "err", err)
 		}

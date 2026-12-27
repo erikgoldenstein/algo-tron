@@ -88,11 +88,11 @@ func TestEndGameBuffersHumanLedgerRowsExcludingBots(t *testing.T) {
 		}
 		byName[r.username] = r
 	}
-	if wr := byName["w"]; !wr.won || wr.deathReason != "" {
-		t.Errorf("winner row = %+v, want won=true reason=''", wr)
+	if wr := byName["w"]; !wr.won || wr.deathReason != "" || wr.survival == nil || *wr.survival != 1.0 {
+		t.Errorf("winner row = %+v, want won=true reason='' survival=1.0", wr)
 	}
-	if lr := byName["l"]; lr.won || lr.deathReason != deathReasonCollision {
-		t.Errorf("loser row = %+v, want won=false reason=%q", lr, deathReasonCollision)
+	if lr := byName["l"]; lr.won || lr.deathReason != deathReasonCollision || lr.survival == nil || *lr.survival != 0.0 {
+		t.Errorf("loser row = %+v, want won=false reason=%q survival=0.0", lr, deathReasonCollision)
 	}
 	for _, winner := range s.viewState.LastWinners {
 		if winner.Username == "bot1" {

@@ -85,6 +85,36 @@ func (g *Game) placesLocked(winners []*Seat) map[*Seat]int {
 	return place
 }
 
+// survivalUtilitiesLocked computes each human seat's tie-aware survival
+// utility u_i = (worse + 0.5*tied_other) / (N - 1) in [0, 1], excluding
+// internal filler bots. Returns an empty map when fewer than two humans played
+// (there are no human opponents to outlast).
+func (g *Game) survivalUtilitiesLocked(winners []*Seat) map[*Seat]float64 {
+	place := g.placesLocked(winners)
+	n := len(place)
+	if n < 2 {
+		return nil
+	}
+	denom := float64(n - 1)
+	out := make(map[*Seat]float64, n)
+	for st, p := range place {
+		worse := 0
+		tied := 0
+		for other, q := range place {
+			if other == st {
+				continue
+			}
+			if q > p {
+				worse++
+			} else if q == p {
+				tied++
+			}
+		}
+		out[st] = (float64(worse) + 0.5*float64(tied)) / denom
+	}
+	return out
+}
+
 // trueskillVW computes the truncated-Gaussian update factors v(t) = φ(t)/Φ(t)
 // and w(t) = v(t)(v(t)+t) without catastrophic cancellation for large negative
 // t (large upsets). Using Erfc(-t/sqrt(2)) preserves full float64 precision

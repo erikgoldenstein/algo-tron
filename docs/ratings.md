@@ -10,6 +10,14 @@ At game end, the server assigns a `place` to each human participant. Internal fi
 - Each loser's place is `1 + count of players who outlived them` (still alive, or died on a later tick; `g.deathTick` records the tick number a player died at).
 - Players who died on the same tick share a place (head-on collisions; multiple disconnects landing on one tick).
 
+From those places, each human participant in a game with at least two humans receives a tie-aware **survival utility** $u_i \in [0, 1]$ (`survivalUtilitiesLocked`):
+
+$$
+u_i \;=\; \frac{\text{worse}_i + \tfrac{1}{2}\,\text{tied}_i}{N - 1}
+$$
+
+where $\text{worse}_i$ is the number of human opponents outlasted and $\text{tied}_i$ is the number sharing $i$'s place. Sole winners get `1.0`, earliest sole deaths get `0.0`, and the average across a game's players is always `0.5`. The scoreboard displays each player's mean survival utility as `surv` (in percent), giving a much smoother signal than 1st-place win rate on large boards.
+
 ## ELO
 
 | Constant     | Value | Meaning                                |
@@ -71,7 +79,7 @@ TrueSkill feeds the leaderboard, live chart, and [matchmaking bands](matchmaking
 3. Sort by TrueSkill conservative estimate `μ − 3σ` desc (the default `sort=ts`), then `μ` desc, then win ratio / wins / losses as tiebreakers.
 4. Truncate to `defaultScoreboardLimit` (10).
 
-This is the live `online` sidebar. Alternative sorts select ELO (`elo`) or win ratio (`wr`) as the primary key. Period selection is described below.
+This is the live `online` sidebar. Alternative sorts select survival utility (`surv`), ELO (`elo`), or win ratio (`wr`) as the primary key. Period selection is described below.
 
 ## Live chart construction
 

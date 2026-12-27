@@ -211,7 +211,7 @@ function renderScoreboardDom({ renderModal = true } = {}) {
       });
     }
   } else if (!scoreboardEl.querySelector('tr.empty')) {
-    scoreboardEl.innerHTML = '<tr class="empty"><td colspan="13" class="empty">nobody scored yet :(</td></tr>';
+    scoreboardEl.innerHTML = '<tr class="empty"><td colspan="15" class="empty">nobody scored yet :(</td></tr>';
   }
   if (typeof bindScoreFollowTargets === 'function') bindScoreFollowTargets(scoreboardEl);
 
@@ -701,6 +701,7 @@ function scoreRow(p, i, includeInfo = true, nameChars = scoreNameChars) {
     ? '<span class="score-winner" aria-label="won">🎉</span>'
     : '';
   const old = p.oldOwner ? '<span class="old">(old owner' + p.oldOwner + ')</span>' : '';
+  const surv = Number.isFinite(p.survival) ? (p.survival * 100).toFixed(0) + '%' : '-';
   const wr = (p.winRatio * 100).toFixed(0) + '%';
   const c = playerColor(p.username, p.version);
   const label = scoreNameLabel(p);
@@ -718,6 +719,8 @@ function scoreRow(p, i, includeInfo = true, nameChars = scoreNameChars) {
     + info
     + '<td class="sep">|</td>'
     + '<td class="ts">' + Math.round(p.tsMu) + ' ± ' + String(Math.round(p.tsSigma)).padStart(tsSigmaChars, '\u00a0') + '</td>'
+    + '<td class="sep">|</td>'
+    + '<td class="surv">' + surv + '</td>'
     + '<td class="sep">|</td>'
     + '<td class="wr">' + wr + '</td>'
     + '<td class="sep">|</td>'

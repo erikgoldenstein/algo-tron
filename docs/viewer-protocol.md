@@ -25,7 +25,7 @@ Messages are JSON, one per WebSocket frame, with a 512-byte incoming frame limit
   "type": "init",
   "serverInfo":  [{"host": "tron.erik.gdn", "port": 4000}],
   "viewInfo":    [{"host": "tron.erik.gdn", "port": 443, "scheme": "https"}],
-  "scoreboard":  [{"username":"…","version":"v2","showVersion":true,"bio":{"contact":"mail@erik.gdn","src":"https://github.com/erikgoldenstein/tron-bot"},"firstSeen":1710000000000,"winRatio":0.8,"wins":4,"losses":1,"elo":1080,"tsMu":274,"tsSigma":61,"online":true,"oldOwner":0}],
+  "scoreboard":  [{"username":"…","version":"v2","showVersion":true,"bio":{"contact":"mail@erik.gdn","src":"https://github.com/erikgoldenstein/tron-bot"},"firstSeen":1710000000000,"survival":0.74,"winRatio":0.8,"wins":4,"losses":1,"elo":1080,"tsMu":274,"tsSigma":61,"online":true,"oldOwner":0}],
   "scoreboardHasMore": false,
   "chartData":   [{"name": 0, "<username>": {"mu":274,"sigma":61}, "<username>-<version>": {"mu":274,"sigma":61}}],
   "lastWinners": [{"username":"<winner username>","version":"v2"}],
@@ -135,7 +135,7 @@ Request a page with:
 {"scoreboard":{"period":"online","sort":"ts","search":"","lobby":"","offset":0,"limit":25}}
 ```
 
-`period` is `online`, `all`, `daily`, `monthly`, or `halfyear` (last six months); `sort` is `ts`, `elo`, or `wr`. The response is `{type:"scoreboard", period, sort, search, lobby, offset, entries, hasMore, players, alive, chartData, computedAt}`. Subscription refreshes use the same message. `computedAt` is a Unix millisecond timestamp displayed under the modal table as "as of …". Ranking and cache policy are defined in [ratings](ratings.md#historical-leaderboard-periods).
+`period` is `online`, `all`, `daily`, `monthly`, or `halfyear` (last six months); `sort` is `ts`, `surv`, `elo`, or `wr`. The response is `{type:"scoreboard", period, sort, search, lobby, offset, entries, hasMore, players, alive, chartData, computedAt}`. Subscription refreshes use the same message. `computedAt` is a Unix millisecond timestamp displayed under the modal table as "as of …". Ranking and cache policy are defined in [ratings](ratings.md#historical-leaderboard-periods).
 
 `init` and `end` carry the sidebar's first page inline plus a `scoreboardHasMore` flag so the client knows whether the sidebar can paginate further; subsequent pages come through `scoreboard` messages. The `/screen` subscription is the exception: its global leaderboard includes every connected human with no paging cap, and each join or disconnect sends a fresh snapshot so passwordless rows disappear immediately.
 

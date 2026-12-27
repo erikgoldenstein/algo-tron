@@ -175,9 +175,10 @@ func TestUpdateChartDataEmpty(t *testing.T) {
 func TestScoreboardPeriodUsesLatestRatingSnapshot(t *testing.T) {
 	s := testServer(t)
 	now := time.Now().UnixMilli()
-	_, err := s.db.Exec(`INSERT INTO game_participants (game_id, board_index, uuid, username, won, death_reason, elo, ts_mu, ts_sigma, ended_unix_ms) VALUES
-		('g1', 1, 'u1', 'alice', 1, 'won', 1000, 300, 80, ?),
-		('g2', 1, 'u1', 'alice', 0, 'collision', 1000, 250, 20, ?)`, now-1000, now)
+	_, err := s.db.Exec(`INSERT INTO game_participants (game_id, board_index, uuid, username, won, death_reason, elo, ts_mu, ts_sigma, survival, ended_unix_ms) VALUES
+		('g1', 1, 'u1', 'alice', 1, 'won', 1000, 300, 80, 1.0, ?),
+		('g2', 1, 'u1', 'alice', 0, 'collision', 1000, 250, 20, 0.5, ?),
+		('g3', 1, 'u1', 'alice', 0, 'collision', 1000, 250, 20, NULL, ?)`, now-2000, now-1000, now)
 	if err != nil {
 		t.Fatalf("insert participants: %v", err)
 	}
@@ -188,8 +189,11 @@ func TestScoreboardPeriodUsesLatestRatingSnapshot(t *testing.T) {
 	if entries[0].TsMu != 250 || entries[0].TsSigma != 20 {
 		t.Fatalf("period rating = %v ± %v, want latest 250 ± 20", entries[0].TsMu, entries[0].TsSigma)
 	}
-	if entries[0].Wins != 1 || entries[0].Losses != 1 {
-		t.Fatalf("period record = %d/%d, want 1/1", entries[0].Wins, entries[0].Losses)
+	if entries[0].Wins != 1 || entries[0].Losses != 2 {
+		t.Fatalf("period record = %d/%d, want 1/2", entries[0].Wins, entries[0].Losses)
+	}
+	if entries[0].Survival == nil || *entries[0].Survival != 0.75 {
+		t.Fatalf("period survival = %v, want 0.75 (ignoring NULL legacy row)", entries[0].Survival)
 	}
 }
 
@@ -337,10 +341,11 @@ func TestClampPageLimit(t *testing.T) {
 }
 
 func TestSortEntriesModes(t *testing.T) {
+	sLow, sHigh, sZero := 0.25, 0.80, 0.0
 	base := []ScoreboardEntry{
-		{Username: "a", Elo: 1000, WinRatio: 0.5, Wins: 5, TsMu: 200, TsSigma: 10}, // ts score 170
-		{Username: "b", Elo: 1200, WinRatio: 0.9, Wins: 9, TsMu: 300, TsSigma: 50}, // ts score 150
-		{Username: "c", Elo: 1100, WinRatio: 0.7, Wins: 7, TsMu: 250, TsSigma: 5},  // ts score 235
+		{Username: "a", Elo: 1000, WinRatio: 0.5, Wins: 5, TsMu: 200, TsSigma: 10, Survival: &sHigh}, // ts score 170
+		{Username: "b", Elo: 1200, WinRatio: 0.9, Wins: 9, TsMu: 300, TsSigma: 50, Survival: &sLow},  // ts score 150
+		{Username: "c", Elo: 1100, WinRatio: 0.7, Wins: 7, TsMu: 250, TsSigma: 5, Survival: &sZero},  // ts score 235
 	}
 	order := func(sortBy string) string {
 		cp := append([]ScoreboardEntry(nil), base...)
@@ -355,6 +360,18 @@ func TestSortEntriesModes(t *testing.T) {
 	}
 	if got := order("ts"); got != "cab" { // by mu-3*sigma: c=235, a=170, b=150
 		t.Errorf("ts sort = %q, want cab", got)
+	}
+	if got := order("surv"); got != "abc" {
+		t.Errorf("surv sort = %q, want abc", got)
+	}
+	// A 0.0 survival entry must sort ahead of an entry with no survival data (nil).
+	withNil := []ScoreboardEntry{
+		{Username: "none", WinRatio: 1.0, Wins: 10},
+		{Username: "zero", Survival: &sZero},
+	}
+	sortEntries(withNil, "surv")
+	if withNil[0].Username != "zero" {
+		t.Errorf("surv sort with nil = %q first, want zero", withNil[0].Username)
 	}
 }
 

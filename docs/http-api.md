@@ -38,8 +38,7 @@ Grafana-style relative values such as `now`, `now-2d`, `now-2M`, `now-1y`, and
 `now+30m`; when omitted, the endpoint defaults to the preceding two hours
 ending now. `m` means minutes, `y` or `Y` means calendar years, while
 uppercase `M` means calendar months. The
-metric is `elo`, `trueskill` (also accepted as `ts`), or `winrate` (also
-accepted as `wr`).
+metric is `elo`, `trueskill` (also accepted as `ts`), `survival` (also accepted as `surv`), or `winrate` (also accepted as `wr`).
 
 The requested range may not exceed ten days. At most 16 careers may be
 selected, each response series contains at most 256 points, and requests that
@@ -68,8 +67,9 @@ The response contains one series per selection (the example below shows the `ali
 }
 ```
 
-TrueSkill uses `value` for `mu` and includes `sigma`; win rate is
-cumulative over the requested timeframe and is returned between 0 and 1. The
+TrueSkill uses `value` for `mu` and includes `sigma`; win rate and survival
+utility are cumulative over the requested timeframe and are returned between 0
+and 1 (legacy rows without recorded survival utility are skipped for `survival`). The
 endpoint resolves careers to their backend UUID before querying the hot and
 archived game ledgers, so reclaimed usernames do not merge separate careers;
 UUIDs are never returned. `gap: true` marks the

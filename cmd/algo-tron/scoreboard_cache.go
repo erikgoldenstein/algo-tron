@@ -130,26 +130,26 @@ func (s *Server) computePeriodEntriesForLobby(period, lobby string) []Scoreboard
 	)
 	if lobby == "" {
 		rows, err = s.db.Query(`WITH ranked AS (
-			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma,
+			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma, survival,
 				ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY ended_unix_ms DESC, rowid DESC) AS rn
 			FROM game_participants
 			WHERE ended_unix_ms >= ?
 		), latest AS (
 			SELECT uuid, username, version, lobby, elo, ts_mu, ts_sigma FROM ranked WHERE rn = 1
 		)
-		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma
+		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma, AVG(ranked.survival)
 		FROM ranked JOIN latest ON ranked.uuid = latest.uuid
 		GROUP BY latest.uuid, latest.username, latest.version, latest.lobby, latest.elo, latest.ts_mu, latest.ts_sigma`, cutoff)
 	} else {
 		rows, err = s.db.Query(`WITH ranked AS (
-			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma,
+			SELECT uuid, username, version, lobby, won, elo, ts_mu, ts_sigma, survival,
 				ROW_NUMBER() OVER (PARTITION BY uuid ORDER BY ended_unix_ms DESC, rowid DESC) AS rn
 			FROM game_participants
 			WHERE ended_unix_ms >= ? AND lobby = ?
 		), latest AS (
 			SELECT uuid, username, version, lobby, elo, ts_mu, ts_sigma FROM ranked WHERE rn = 1
 		)
-		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma
+		SELECT latest.uuid, latest.username, latest.version, latest.lobby, SUM(ranked.won), COUNT(*) - SUM(ranked.won), latest.elo, latest.ts_mu, latest.ts_sigma, AVG(ranked.survival)
 		FROM ranked JOIN latest ON ranked.uuid = latest.uuid
 		GROUP BY latest.uuid, latest.username, latest.version, latest.lobby, latest.elo, latest.ts_mu, latest.ts_sigma`, cutoff, lobby)
 	}
@@ -160,9 +160,14 @@ func (s *Server) computePeriodEntriesForLobby(period, lobby string) []Scoreboard
 	entries := []ScoreboardEntry{}
 	for rows.Next() {
 		var e ScoreboardEntry
-		if err := rows.Scan(&e.UUID, &e.Username, &e.Version, &e.Lobby, &e.Wins, &e.Losses, &e.Elo, &e.TsMu, &e.TsSigma); err != nil {
+		var avgSurv sql.NullFloat64
+		if err := rows.Scan(&e.UUID, &e.Username, &e.Version, &e.Lobby, &e.Wins, &e.Losses, &e.Elo, &e.TsMu, &e.TsSigma, &avgSurv); err != nil {
 			metricDBErrors.WithLabelValues("scoreboard_period_row").Inc()
 			continue
+		}
+		if avgSurv.Valid {
+			v := avgSurv.Float64
+			e.Survival = &v
 		}
 		e.Version = normalizeVersion(e.Version)
 		if botName.MatchString(e.Username) {
