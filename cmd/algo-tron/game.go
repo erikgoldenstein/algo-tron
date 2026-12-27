@@ -42,18 +42,19 @@ func (s *Server) statsLoop(ctx context.Context) {
 	}
 }
 
-// boardDimension returns an even-sided square dimension keeping cells/player
-// roughly constant (~targetCellsPerPlayer) across player counts while
-// preserving toroidal checkerboard parity (W = H = 2k).
+// boardDimension returns an even-sided square dimension (W = H = 2k) to
+// preserve toroidal checkerboard parity. Below constantDensityThreshold (12)
+// players it uses the classic 2*players scaling; at 12+ players it transitions
+// continuously into constant-density scaling (~48 cells/player), where both
+// curves meet at 12 players -> 24x24.
 func boardDimension(players int) int {
 	if players <= 0 {
 		return 0
 	}
-	dim := 2 * int(math.Round(math.Sqrt(float64(players*targetCellsPerPlayer))/2))
-	if dim < minBoardDim {
-		return minBoardDim
+	if players < constantDensityThreshold {
+		return players * 2
 	}
-	return dim
+	return 2 * int(math.Round(math.Sqrt(float64(players*targetCellsPerPlayer))/2))
 }
 
 func toroidalManhattan(a, b Vec2, w, h int) int {
@@ -74,17 +75,39 @@ func toroidalManhattan(a, b Vec2, w, h int) int {
 	return dx + dy
 }
 
+// targetSpawnDistance returns the target pairwise toroidal Manhattan spacing
+// for n players on a w×h board: 4+ on boards with >= 20 cells/player (N >= 5),
+// 3 on tighter small boards (N = 2..4) where opposite-parity spacing of 4 is
+// geometrically impossible or forces a rigid lattice, and 0 for solo boards.
+func targetSpawnDistance(n, w, h int) int {
+	if n <= 1 || w <= 0 || h <= 0 {
+		return 0
+	}
+	areaPerPlayer := (w * h) / n
+	dMin := int(math.Sqrt(float64(areaPerPlayer))) / 2
+	if areaPerPlayer >= 20 {
+		if dMin < 4 {
+			dMin = 4
+		}
+	} else if dMin < 3 {
+		dMin = 3
+	}
+	maxOddDist := w/2 + h/2 - 1
+	if maxOddDist > 0 && dMin > maxOddDist {
+		dMin = maxOddDist
+	}
+	return dMin
+}
+
 // sampleSpawns places n players on a w×h toroidal board with exact checkerboard
 // parity balance (floor(n/2) even, ceil(n/2) odd) and pairwise toroidal
-// Manhattan distance >= max(4, floor(sqrt(w*h/n)/2)).
+// Manhattan distance >= targetSpawnDistance(n, w, h) (gracefully relaxing if
+// called on an unusually cramped board).
 func sampleSpawns(n, w, h int) []Vec2 {
 	if n <= 0 || w <= 0 || h <= 0 {
 		return nil
 	}
-	dMin := int(math.Sqrt(float64(w*h)/float64(n))) / 2
-	if dMin < 4 {
-		dMin = 4
-	}
+	dMin := targetSpawnDistance(n, w, h)
 	targetEven := n / 2
 	parities := make([]int, n)
 	for i := targetEven; i < n; i++ {
@@ -93,13 +116,13 @@ func sampleSpawns(n, w, h int) []Vec2 {
 
 	spawns := make([]Vec2, 0, n)
 	for {
-		for attempt := 0; attempt < 2000; attempt++ {
+		for attempt := 0; attempt < 250; attempt++ {
 			spawns = spawns[:0]
 			rand.Shuffle(len(parities), func(i, j int) { parities[i], parities[j] = parities[j], parities[i] })
 			ok := true
 			for _, wantParity := range parities {
 				placed := false
-				for tries := 0; tries < 500; tries++ {
+				for tries := 0; tries < 200; tries++ {
 					cand := Vec2{X: rand.IntN(w), Y: rand.IntN(h)}
 					if (cand.X+cand.Y)&1 != wantParity {
 						continue

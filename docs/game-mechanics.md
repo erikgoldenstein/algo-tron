@@ -5,10 +5,42 @@ Playing rules are defined here. [Matchmaking](matchmaking.md) decides who shares
 ## Board
 
 - Several boards can run in parallel; population limits and lobby policies are defined in [matchmaking](matchmaking.md#hard-constraints).
-- Width and height are equal even integers (`W = H = 2k`, preserving toroidal checkerboard parity), sized to keep roughly constant density (`targetCellsPerPlayer = 78`, minimum `8×8` — for example `18×18` for 4 players, `24×24` for 8, `36×36` for 16, `44×44` for 24).
 - Coordinates wrap (toroidal): moving off any edge re-enters the opposite edge.
-- Spawns are randomly sampled with exact checkerboard parity balance (`floor(N/2)` even squares, `ceil(N/2)` odd squares) and pairwise toroidal Manhattan distance at least `max(4, floor(sqrt(W*H/N)/2))`. No two spawns collide.
+- Every board is an **even-sided square** (`W = H = 2k`). Keeping both dimensions even preserves toroidal checkerboard parity: the grid stays bipartite across wrap boundaries, so every tick flips every player's square color cleanly.
 - `fields[x][y]` stores the seat id that owns the cell, or `-1` for empty. The owner's trail (`Seat.trail`) is the authoritative record; `fields` is the per-cell index used by collision resolution.
+
+### Board sizing
+
+Board dimensions follow a two-regime curve (`boardDimension` in `game.go`, constants in `game_config.go`) that meets continuously at **12 players (`24×24`, 48 cells/player)**:
+
+- **Fewer than 12 players (`N < 12`):** classic linear side scaling `W = H = 2N` (`4N` cells/player). This keeps small lobbies, 1v1s, and filler-padded games compact and fast-paced.
+- **12 or more players (`N >= 12`):** constant-density even-square scaling `W = H = 2 · round(sqrt(48 · N) / 2)` (`targetCellsPerPlayer = 48`). Under pure `2N × 2N`, space per player grew linearly (`96` cells/player at 24 players, and even more in unlimited named lobbies), turning full boards into sparse, slow marathons. Switching to constant density at `N = 12` caps per-player space near the 12-player sweet spot (`~44–50` cells/player) for every larger board without any jump at the boundary.
+
+| Players (`N`) | Regime | Board (`W×H`) | Total cells | Cells / player |
+| ---: | :--- | :--- | ---: | ---: |
+| 1 | Classic (`2N`) | `2×2` | 4 | 4.0 |
+| 2 | Classic (`2N`) | `4×4` | 16 | 8.0 |
+| 3 | Classic (`2N`) | `6×6` | 36 | 12.0 |
+| 4 | Classic (`2N`) | `8×8` | 64 | 16.0 |
+| 8 | Classic (`2N`) | `16×16` | 256 | 32.0 |
+| 11 | Classic (`2N`) | `22×22` | 484 | 44.0 |
+| **12** | **Transition** (`2N = √(48N)`) | **`24×24`** | **576** | **48.0** |
+| 16 | Constant density (~48 c/p) | `28×28` | 784 | 49.0 |
+| 20 | Constant density (~48 c/p) | `30×30` | 900 | 45.0 |
+| 24 | Constant density (~48 c/p) | `34×34` | 1,156 | 48.2 |
+
+Bots should always read `width` and `height` from the `game|<w>|<h>|<your_id>` packet rather than inferring player count from `width / 2`.
+
+### Spawns
+
+Players are placed by toroidal rejection sampling (`sampleSpawns`) rather than a fixed diagonal:
+
+- **Mixed checkerboard parity:** every game places exactly `floor(N/2)` players on even squares (`(x + y) % 2 == 0`) and `ceil(N/2)` players on odd squares (`(x + y) % 2 == 1`), shuffled across seats. (A diagonal `(2i, 2i)` start placed every player on an even square, eliminating parity asymmetry and making openings repetitive.)
+- **Minimum pairwise spacing:** every pair of spawns starts at least `dMin` apart in toroidal Manhattan distance (`targetSpawnDistance`):
+  - `N >= 5` (`≥ 20` cells/player): `dMin = max(4, floor(sqrt(W*H/N)/2))` — guaranteeing no tick-0 collisions (earliest head-on is tick 1, earliest adjacent swap is tick 2).
+  - `N = 2..4` (compact classic boards): `dMin = 3`, the tightest balanced spacing that avoids immediate neighbor spawns without forcing a rigid lattice on `4×4`–`8×8` boards.
+  - `N = 1`: single random square.
+- No two spawns ever collide; if a custom board is too cramped for `dMin`, the sampler relaxes `dMin` down to `2` and ultimately falls back to distinct parity-balanced cells.
 
 ## Tick rate
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"testing"
 	"time"
 )
@@ -32,42 +31,52 @@ func TestNewGame(t *testing.T) {
 	}
 }
 
-func TestBoardDimensionEvenAndConstantDensity(t *testing.T) {
+func TestBoardDimensionHybridScaling(t *testing.T) {
+	// Below 12 players: classic 2N×2N. At 12 players: both curves meet at 24×24 (48 cells/player).
+	// At 12+ players: constant-density even squares (~48 cells/player).
 	anchors := map[int]int{
-		1:  8,
-		2:  12,
-		3:  16,
-		4:  18,
-		8:  24,
-		12: 30,
-		16: 36,
-		20: 40,
-		24: 44,
+		1:  2,
+		2:  4,
+		3:  6,
+		4:  8,
+		8:  16,
+		11: 22,
+		12: 24,
+		14: 26,
+		16: 28,
+		20: 30,
+		24: 34,
 	}
 	for n, want := range anchors {
 		if got := boardDimension(n); got != want {
 			t.Errorf("boardDimension(%d) = %d, want %d", n, got, want)
 		}
 	}
-	for n := 1; n <= 32; n++ {
+	for n := 1; n <= 40; n++ {
 		dim := boardDimension(n)
-		if dim < minBoardDim || dim%2 != 0 {
-			t.Errorf("boardDimension(%d) = %d, want even >= %d", n, dim, minBoardDim)
+		if dim < 2 || dim%2 != 0 {
+			t.Errorf("boardDimension(%d) = %d, want positive even integer", n, dim)
+		}
+		if n < constantDensityThreshold && dim != 2*n {
+			t.Errorf("boardDimension(%d) = %d, want classic 2*n = %d", n, dim, 2*n)
+		}
+		if n >= constantDensityThreshold {
+			density := float64(dim*dim) / float64(n)
+			if density < 42.0 || density > 54.0 {
+				t.Errorf("boardDimension(%d) = %d gives density %.2f, want ~48 cells/player", n, dim, density)
+			}
 		}
 	}
 }
 
 func TestSampleSpawnsMixedParityAndMinDistance(t *testing.T) {
-	for n := 1; n <= 24; n++ {
+	for n := 1; n <= 32; n++ {
 		dim := boardDimension(n)
 		spawns := sampleSpawns(n, dim, dim)
 		if len(spawns) != n {
 			t.Fatalf("n=%d: got %d spawns, want %d", n, len(spawns), n)
 		}
-		dMin := int(math.Sqrt(float64(dim*dim)/float64(n))) / 2
-		if dMin < 4 {
-			dMin = 4
-		}
+		dMin := targetSpawnDistance(n, dim, dim)
 		even := 0
 		seen := map[Vec2]bool{}
 		for i, sp := range spawns {
@@ -83,7 +92,7 @@ func TestSampleSpawnsMixedParityAndMinDistance(t *testing.T) {
 			}
 			for j := i + 1; j < len(spawns); j++ {
 				if d := toroidalManhattan(sp, spawns[j], dim, dim); d < dMin {
-					t.Fatalf("n=%d: spawns %v and %v distance %d < dMin %d", n, sp, spawns[j], d, dMin)
+					t.Fatalf("n=%d (%dx%d): spawns %v and %v distance %d < dMin %d", n, dim, dim, sp, spawns[j], d, dMin)
 				}
 			}
 		}
