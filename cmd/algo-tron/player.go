@@ -24,26 +24,41 @@ func (st *Seat) setPos(x, y int) {
 	st.trail = append(st.trail, st.pos)
 }
 
-func (st *Seat) readMoveLocked(g *Game) (Move, bool) {
+// consumeMoveLocked consumes st's queued move for the current tick, or
+// accounts for a missing move and kicks the seat when its invalid-move budget
+// is exhausted. A non-kicked MoveNone return tells the caller to resolve the
+// clockwise fallback after all pre-move kicks have cleared their trails.
+func (st *Seat) consumeMoveLocked(g *Game) (Move, bool) {
 	if st.move == MoveNone {
 		metricInvalidMoves.WithLabelValues("missing").Inc()
 		st.invalidMoveStreak++
 		st.invalidMoveTotal++
 		if st.invalidMoveStreak >= invalidMoveConsecutiveLimit || st.invalidMoveTotal > maxInvalidMovesAllowed(g.tick) {
 			g.kickInvalidMoveLocked(st)
-			return MoveNone, false
+			return MoveNone, true
 		}
 		st.player.send("error", "ERROR_NO_MOVE")
+		return MoveNone, false
+	}
+	move := st.move
+	st.move = MoveNone
+	st.lastMove = move
+	st.invalidMoveStreak = 0
+	return move, false
+}
+
+func (st *Seat) readMoveLocked(g *Game) (Move, bool) {
+	move, kicked := st.consumeMoveLocked(g)
+	if kicked {
+		return MoveNone, false
+	}
+	if move == MoveNone {
 		// Resolve the fallback against the board as it exists before this
 		// tick's movement/collision phase. The resulting position is then
 		// included in the same tick frame as every other move.
 		metricAssistedMoves.Inc()
 		return g.fallbackMoveLocked(st), true
 	}
-	move := st.move
-	st.move = MoveNone
-	st.lastMove = move
-	st.invalidMoveStreak = 0
 	return move, true
 }
 

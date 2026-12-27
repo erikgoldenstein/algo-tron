@@ -149,6 +149,7 @@ type Game struct {
 	deadScratch []*Seat
 	deathIDs    []int
 	posScratch  [][3]int
+	moveScratch []Move
 }
 
 // tickResult carries one tick's outcome from phase 1 (game mechanics under

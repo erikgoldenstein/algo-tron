@@ -52,15 +52,38 @@ func (g *Game) markDeadLocked(st *Seat, reason string) {
 }
 
 func (g *Game) movePlayersLocked() {
-	for _, st := range g.seats {
+	if cap(g.moveScratch) < len(g.seats) {
+		g.moveScratch = make([]Move, len(g.seats))
+	} else {
+		g.moveScratch = g.moveScratch[:len(g.seats)]
+		clear(g.moveScratch)
+	}
+
+	// Phase 1: consume queued inputs and execute all invalid-move kicks (which
+	// clear the kicked seat's trail from g.fields) before any seat resolves a
+	// fallback move, so seat order never changes what board a fallback sees.
+	for i, st := range g.seats {
 		if !st.alive {
 			continue
 		}
-		x, y := st.pos.X, st.pos.Y
-		move, ok := st.readMoveLocked(g)
-		if !ok {
+		move, kicked := st.consumeMoveLocked(g)
+		if !kicked {
+			g.moveScratch[i] = move
+		}
+	}
+
+	// Phase 2: resolve fallbacks against the clean post-kick board and step
+	// every surviving seat simultaneously.
+	for i, st := range g.seats {
+		if !st.alive {
 			continue
 		}
+		move := g.moveScratch[i]
+		if move == MoveNone {
+			metricAssistedMoves.Inc()
+			move = g.fallbackMoveLocked(st)
+		}
+		x, y := st.pos.X, st.pos.Y
 		switch move {
 		case MoveUp:
 			y = (y + g.height - 1) % g.height

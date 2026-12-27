@@ -86,6 +86,35 @@ func TestMovePlayersSkipsDead(t *testing.T) {
 	}
 }
 
+// Seat 0 needs a fallback move on the same tick seat 1 is kicked for invalid
+// moves. Because all pre-move kicks clear their trails before fallbacks run,
+// seat 0 sees seat 1's cleared trail cell as open regardless of seat index.
+func TestMovePlayersTwoPhaseKickClearsBeforeFallback(t *testing.T) {
+	s := testServer(t)
+	g := &Game{server: s, width: 4, height: 4, fields: makeFields(4, 4), deathTick: map[*Seat]int{}}
+	a := addSeat(g, "a", 1, 1) // seat 0: assisted fallback, lastMove = MoveRight
+	b := addSeat(g, "b", 2, 1) // seat 1: kicked this tick, occupies (2,1) right of a
+	a.lastMove = MoveRight
+	b.invalidMoveStreak = invalidMoveConsecutiveLimit - 1
+	b.invalidMoveTotal = invalidMoveConsecutiveLimit - 1
+
+	// Block all of a's neighbors: (1,0), (1,2), (0,1) owned by a, and (2,1) owned by b.
+	g.fields[1][1] = a.id
+	g.fields[1][0] = a.id
+	g.fields[1][2] = a.id
+	g.fields[0][1] = a.id
+	g.fields[2][1] = b.id
+
+	g.movePlayersLocked()
+
+	if b.alive {
+		t.Fatal("seat 1 should be kicked for invalid move limit")
+	}
+	if a.pos != (Vec2{2, 1}) {
+		t.Errorf("seat 0 fallback pos = %v, want {2,1} (cleared by seat 1's pre-move kick)", a.pos)
+	}
+}
+
 // killDisconnectedLocked
 
 func TestKillDisconnectedLocked(t *testing.T) {
